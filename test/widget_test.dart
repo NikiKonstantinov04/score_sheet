@@ -29,6 +29,29 @@ void main() {
     expect(find.text('ДОБАВИ БОРД'), findsOneWidget);
   });
 
+  testWidgets('Каре: „Нова игра“ се показва без грешки в хоризонтален екран', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const BridgeScoreApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Започни нов мач'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ДОБАВИ БОРД'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Запази')); // име на мача
+    await tester.pumpAndSettle();
+
+    expect(find.text('Нова игра'), findsOneWidget);
+    expect(find.text('Декларант'), findsOneWidget);
+    expect(find.text('Анонси'), findsOneWidget);
+    expect(find.text('DEALER'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Отборно: отваря екрана с двете маси', (tester) async {
     await tester.pumpWidget(const BridgeScoreApp());
     await tester.pumpAndSettle();

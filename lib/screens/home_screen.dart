@@ -1,4 +1,7 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
+
 import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
 import 'match_screen.dart';
@@ -68,7 +71,11 @@ class _HomeScreenState extends State<HomeScreen> {
               LayoutBuilder(
                 builder: (context, constraints) {
                   return SingleChildScrollView(
-                    padding: const EdgeInsets.all(24.0),
+                    // В широк прозорец на Windows съдържанието е до 600 px.
+                    padding: EdgeInsets.symmetric(
+                      vertical: 24,
+                      horizontal: max(24, (constraints.maxWidth - 600) / 2),
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
                         minHeight: constraints.maxHeight - 48,
@@ -165,9 +172,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: theme.colorScheme.surfaceContainerHighest
                           .withValues(alpha: 0.7),
                       shape: const CircleBorder(),
-                      child: IconButton(
+                      // Надпис до иконката – иначе „A“ не говори нищо.
+                      child: TextButton.icon(
                         icon: Icon(icon),
-                        tooltip: tooltip,
+                        label: Text(tooltip),
                         onPressed: () => _cycleTheme(currentMode),
                       ),
                     );
@@ -182,12 +190,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildModeCard(
-      BuildContext context, {
-        required MatchMode mode,
-        required String title,
-        required String subtitle,
-        required IconData icon,
-      }) {
+    BuildContext context, {
+    required MatchMode mode,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
     final theme = Theme.of(context);
     final isSelected = _selectedMode == mode;
     final primary = theme.colorScheme.primary;
@@ -236,7 +244,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Icon(
                     icon,
                     size: 36,
-                    color: isSelected ? primary : theme.colorScheme.onSurfaceVariant,
+                    color: isSelected
+                        ? primary
+                        : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -260,8 +270,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
-                if (isSelected)
-                  Icon(Icons.check_circle, color: primary),
+                if (isSelected) Icon(Icons.check_circle, color: primary),
               ],
             ),
           ),
@@ -272,15 +281,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _startMatch() {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => MatchScreen(mode: _selectedMode),
-      ),
+      MaterialPageRoute(builder: (context) => MatchScreen(mode: _selectedMode)),
     );
   }
 
   void _loadSavedMatch() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (context) => const LoadMatchScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (context) => const LoadMatchScreen()));
   }
 }

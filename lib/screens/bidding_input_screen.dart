@@ -252,7 +252,13 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: _buildAuctionCard(theme),
+          child: Center(
+            // В широк прозорец на Windows таблицата не се разтяга.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 700),
+              child: _buildAuctionCard(theme),
+            ),
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
@@ -269,9 +275,16 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-            onPressed: () => Navigator.of(context).pop(_bids),
+            // Незавършен търг не може да се запише (празен = изчистване).
+            onPressed: _bids.isEmpty || _isAuctionFinished
+                ? () => Navigator.of(context).pop(_bids)
+                : null,
             icon: const Icon(Icons.check),
-            label: const Text('ЗАПАЗИ АНОНСИТЕ'),
+            label: Text(
+              _bids.isEmpty || _isAuctionFinished
+                  ? 'ЗАПАЗИ АНОНСИТЕ'
+                  : 'ЗАВЪРШЕТЕ ТЪРГА (3 ПАСА)',
+            ),
           ),
         ),
       ),
@@ -301,17 +314,32 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
               children: [
-                for (final col in ['W', 'N', 'E', 'S'])
+                for (final (i, col) in ['W', 'N', 'E', 'S'].indexed)
                   Expanded(
-                    child: Text(
-                      col,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        letterSpacing: 1.5,
-                        color: headerFg,
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          col,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            letterSpacing: 1.5,
+                            color: headerFg,
+                          ),
+                        ),
+                        if (i == _dealerCol)
+                          Text(
+                            'DEALER',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 9,
+                              letterSpacing: 1,
+                              color: headerFg,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
               ],
@@ -382,6 +410,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
               children: [
                 // Ниво
                 Wrap(
+                  alignment: WrapAlignment.center,
                   spacing: 8,
                   runSpacing: 8,
                   children: List.generate(7, (i) {
@@ -405,6 +434,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
 
                 // Цвят
                 Wrap(
+                  alignment: WrapAlignment.center,
                   spacing: 8,
                   runSpacing: 8,
                   children: Suit.values.map((suit) {
@@ -446,6 +476,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
 
                 // Pass / X / XX + Отмени / Изчисти
                 Wrap(
+                  alignment: WrapAlignment.center,
                   spacing: 8,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,

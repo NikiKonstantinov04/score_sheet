@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../scoring/kare.dart';
+import '../scoring/scoring.dart';
 import 'bidding_input_screen.dart';
 
 /// Формуляр за въвеждане на нова игра.
@@ -167,8 +169,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
       if (result.isNotEmpty && analysis.contract == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Търгът не е завършен – анонсите не са записани'),
+            SnackBar(
+              content: Text(
+                result.every((b) => b.isPass)
+                    ? 'Всички пас – няма договор, анонсите не са записани'
+                    : 'Търгът не е завършен – анонсите не са записани',
+              ),
             ),
           );
         }
@@ -396,8 +402,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   /// Landscape layout – 2 реда × 2 колони.
   /// Ред 1: Борд | Контракт
-  /// Ред 2: Декларант | Резултат
-  /// Отдолу: Анонси + Preview
+  /// Ред 2: Декларант + Анонси | Резултат
+  /// Отдолу: Preview
   Widget _buildLandscapeLayout(ThemeData theme) {
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -416,20 +422,26 @@ class _GameInputScreenState extends State<GameInputScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          // Ред 2: Декларант | Резултат
+          // Ред 2: Декларант + Анонси | Резултат (без празно място в декларанта)
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(child: _buildDeclarerCard(theme)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildDeclarerCard(theme),
+                      const SizedBox(height: 12),
+                      Expanded(child: _buildBiddingCard(theme)),
+                    ],
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Expanded(child: _buildResultCard(theme)),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          // Анонси – на цялата ширина
-          _buildBiddingCard(theme),
           const SizedBox(height: 12),
           _buildPreview(theme),
         ],
@@ -448,15 +460,58 @@ class _GameInputScreenState extends State<GameInputScreen> {
           color: theme.colorScheme.primary.withValues(alpha: 0.2),
         ),
       ),
-      child: Text(
-        _previewText,
-        textAlign: TextAlign.center,
-        style: theme.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.bold,
-          color: theme.colorScheme.onPrimaryContainer,
-        ),
+      child: Column(
+        children: [
+          Text(
+            _previewText,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: theme.colorScheme.onPrimaryContainer,
+            ),
+          ),
+          if (_previewScoreText != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _previewScoreText!,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w900,
+                color: theme.colorScheme.onPrimaryContainer,
+              ),
+            ),
+          ],
+        ],
       ),
     );
+  }
+
+  /// Точки за NS, а в каре и задължение и IMP – за проверка преди запис.
+  String? get _previewScoreText {
+    if (_suit == null) return null;
+    final game = Game(
+      board: _currentBoard,
+      contract: Contract(
+        level: _level,
+        suit: _suit!,
+        doubled: _doubled,
+        redoubled: _redoubled,
+      ),
+      declarer: _declarer,
+      tricksWon: _tricks,
+    );
+    final declarerIsNS =
+        _declarer == Direction.north || _declarer == Direction.south;
+    final ns = declarerIsNS ? game.score : -game.score;
+    String signed(int v) => v >= 0 ? '+$v' : '$v';
+    if (!widget.showHcpField) return 'NS ${signed(ns)}';
+    final kare = calculateKare(
+      nsScore: ns,
+      nsHcp: _hcp,
+      zone: _currentBoard.zone,
+    );
+    return 'NS ${signed(ns)} • задълж. ${kare.strongSide} ${kare.commitment}'
+        ' • ${signed(scoreToImps(kare.netNS))} IMP';
   }
 
   // ==================== СЕКЦИИ ====================
@@ -513,6 +568,13 @@ class _GameInputScreenState extends State<GameInputScreen> {
           ),
           const SizedBox(height: 4),
           _buildSideBox('SOUTH', isHorizontal: true),
+          const SizedBox(height: 8),
+          Text(
+            'Зона: ${_currentBoard.zone.bgName}',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -532,7 +594,6 @@ class _GameInputScreenState extends State<GameInputScreen> {
     final sideLetter = side.substring(0, 1);
     final isVulnerable = _isSideVulnerable(sideLetter);
     final theme = Theme.of(context);
-    final displayText = isDealer ? 'DEALER' : side;
 
     final Color bgColor;
     final Border border;
@@ -560,14 +621,31 @@ class _GameInputScreenState extends State<GameInputScreen> {
       ),
       child: RotatedBox(
         quarterTurns: isHorizontal ? 0 : 1,
-        child: Text(
-          displayText,
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 12,
-            letterSpacing: 1.2,
-            color: textColor,
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              side,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                letterSpacing: 1.2,
+                color: textColor,
+              ),
+            ),
+            // Името на посоката остава видимо и при дилъра.
+            if (isDealer)
+              Text(
+                'DEALER',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 8,
+                  letterSpacing: 1,
+                  height: 1,
+                  color: textColor,
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -598,9 +676,17 @@ class _GameInputScreenState extends State<GameInputScreen> {
               runSpacing: 8,
               children: List.generate(7, (i) {
                 final level = i + 1;
+                final isSelected = _level == level;
                 return ChoiceChip(
-                  label: Text('$level'),
-                  selected: _level == level,
+                  label: Text(
+                    '$level',
+                    style: TextStyle(
+                      fontWeight: isSelected ? FontWeight.w900 : null,
+                      color: isSelected ? theme.colorScheme.onPrimary : null,
+                    ),
+                  ),
+                  selected: isSelected,
+                  selectedColor: theme.colorScheme.primary,
                   showCheckmark: false,
                   onSelected: (selected) {
                     setState(() {
@@ -651,7 +737,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
               runSpacing: 8,
               children: [
                 FilterChip(
-                  label: const Text('Контра'),
+                  label: Text(
+                    'Контра',
+                    style: TextStyle(
+                      fontWeight: _doubled ? FontWeight.bold : null,
+                    ),
+                  ),
                   selected: _doubled,
                   onSelected: (value) {
                     setState(() {
@@ -659,12 +750,19 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       if (_doubled) _redoubled = false;
                     });
                   },
-                  selectedColor: Colors.red.withValues(alpha: 0.15),
+                  selectedColor: Colors.red.withValues(alpha: 0.3),
                   checkmarkColor: Colors.red,
-                  side: _doubled ? const BorderSide(color: Colors.red) : null,
+                  side: _doubled
+                      ? const BorderSide(color: Colors.red, width: 2)
+                      : null,
                 ),
                 FilterChip(
-                  label: const Text('Реконтра'),
+                  label: Text(
+                    'Реконтра',
+                    style: TextStyle(
+                      fontWeight: _redoubled ? FontWeight.bold : null,
+                    ),
+                  ),
                   selected: _redoubled,
                   onSelected: (value) {
                     setState(() {
@@ -672,10 +770,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       if (_redoubled) _doubled = false;
                     });
                   },
-                  selectedColor: Colors.blue.withValues(alpha: 0.15),
+                  selectedColor: Colors.blue.withValues(alpha: 0.3),
                   checkmarkColor: Colors.blue,
                   side: _redoubled
-                      ? const BorderSide(color: Colors.blue)
+                      ? const BorderSide(color: Colors.blue, width: 2)
                       : null,
                 ),
               ],
@@ -846,15 +944,24 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     ),
                     SizedBox(
                       width: 52,
-                      child: Text(
-                        _differenceText(),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color:
-                              _differenceColor() ??
-                              theme.textTheme.headlineSmall?.color,
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$_tricks',
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          if (_suit != null)
+                            Text(
+                              _differenceText(),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: _differenceColor(),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     IconButton.filledTonal(
