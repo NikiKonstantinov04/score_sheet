@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:score_sheet/models/bid.dart';
 import 'package:score_sheet/models/match.dart';
 import 'package:score_sheet/models/board.dart';
 import 'package:score_sheet/models/contract.dart';
@@ -6,6 +7,7 @@ import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/scoring/kare.dart';
+import 'package:score_sheet/services/qr_service.dart';
 
 void main() {
   group('Board', () {
@@ -425,6 +427,57 @@ void main() {
       final scoring = MatchScoring.single(match);
       // EW: 480 - 1000 = -520 → NS +520 → 11 IMP
       expect(scoring.getBoardImps(1, perspectiveNS: true), 11);
+    });
+  });
+
+  test('QR не пренася анонсите, но запазва играта', () {
+    final match = Match()
+      ..addGame(
+        Game(
+          board: Board.auto(3),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.south,
+          tricksWon: 10,
+          bidding: const [Bid.bid(4, Suit.spade), Bid.pass()],
+        ),
+      );
+    final s = QrPayload(tableNumber: 2, match: match).toJsonString();
+    expect(s.contains('bidding'), isFalse);
+    final back = QrPayload.fromJsonString(s)!;
+    expect(back.tableNumber, 2);
+    expect(back.match.games.single.score, match.games.single.score);
+  });
+
+  test('Каре: таблицата е симетрична, в зона 37+ HCP → 2000', () {
+    expect(getCommitment(37, true), 2000);
+    expect(getCommitment(40, true), 2000);
+    for (final v in [false, true]) {
+      for (var h = 0; h <= 40; h++) {
+        expect(
+          getCommitment(h, v),
+          -getCommitment(40 - h, v),
+          reason: 'hcp=$h, зона=$v',
+        );
+      }
+    }
+  });
+
+  group('analyzeBidding', () {
+    const h1 = Bid.bid(1, Suit.heart);
+    const h2 = Bid.bid(2, Suit.heart);
+    const p = Bid.pass();
+
+    test('незавършен търг → няма договор', () {
+      final r = analyzeBidding([h1, p, h2, p], Direction.north);
+      expect(r.contract, isNull);
+      expect(r.declarer, isNull);
+    });
+
+    test('3 паса след последния анонс → договор', () {
+      final r = analyzeBidding([h1, p, h2, p, p, p], Direction.north);
+      expect(r.contract!.level, 2);
+      expect(r.contract!.suit, Suit.heart);
+      expect(r.declarer, Direction.north);
     });
   });
 }

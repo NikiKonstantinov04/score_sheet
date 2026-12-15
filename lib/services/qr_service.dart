@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import '../models/match.dart';
 import '../models/models.dart';
 
@@ -10,10 +11,13 @@ class QrPayload {
   QrPayload({required this.tableNumber, required this.match});
 
   String toJsonString() {
-    return jsonEncode({
-      'tableNumber': tableNumber,
-      'match': match.toJson(),
-    });
+    final json = match.toJson();
+    // QR побира ~2.9 KB: анонсите и празното hcp не се пренасят.
+    for (final g in json['games'] as List) {
+      (g as Map<String, dynamic>).remove('bidding');
+      if (g['hcp'] == null) g.remove('hcp');
+    }
+    return jsonEncode({'tableNumber': tableNumber, 'match': json});
   }
 
   static QrPayload? fromJsonString(String jsonString) {

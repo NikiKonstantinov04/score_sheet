@@ -42,32 +42,6 @@ int scoreToImps(int score) {
   return score.isNegative ? -imps : imps;
 }
 
-/// Изчислява IMP за всяка игра в мач от гледна точка на зададена страна.
-/// Връща карта (номер на борд -> IMP).
-Map<int, int> calculateImpsForMatch(
-  Match match, {
-  required bool perspectiveNS,
-}) {
-  final imps = <int, int>{};
-  for (final game in match.games) {
-    // Резултат за NS
-    final nsScore =
-        game.declarer == Direction.north || game.declarer == Direction.south
-        ? game.score
-        : -game.score;
-    // Ако искаме гледна точка на EW, обръщаме знака
-    final perspectiveScore = perspectiveNS ? nsScore : -nsScore;
-    imps[game.board.number] = scoreToImps(perspectiveScore);
-  }
-  return imps;
-}
-
-/// Изчислява общия брой IMP за мач от гледна точка на зададена страна.
-int totalImpsForMatch(Match match, {required bool perspectiveNS}) {
-  final imps = calculateImpsForMatch(match, perspectiveNS: perspectiveNS);
-  return imps.values.fold(0, (sum, imp) => sum + imp);
-}
-
 /// Клас за отборен мач – съдържа два мача (по един на маса).
 /// Отбор A играе NS на маса 1 и EW на маса 2.
 /// Отбор B играе EW на маса 1 и NS на маса 2.

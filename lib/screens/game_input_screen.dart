@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../models/models.dart';
 import 'bidding_input_screen.dart';
 
@@ -61,7 +62,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
     final brightness = Theme.of(context).brightness;
     switch (suit) {
       case Suit.club:
-        return brightness == Brightness.dark ? Colors.grey.shade400 : Colors.grey.shade700;
+        return brightness == Brightness.dark
+            ? Colors.grey.shade400
+            : Colors.grey.shade700;
       case Suit.diamond:
         return Colors.orange.shade700;
       case Suit.heart:
@@ -127,9 +130,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   Game? _createGame() {
     if (_suit == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Моля, изберете цвят')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Моля, изберете цвят')));
       return null;
     }
 
@@ -155,18 +157,27 @@ class _GameInputScreenState extends State<GameInputScreen> {
   Future<void> _editBidding() async {
     final result = await Navigator.of(context).push<List<Bid>>(
       MaterialPageRoute(
-        builder: (context) => BiddingInputScreen(
-          board: _currentBoard,
-          initialBidding: _bidding,
-        ),
+        builder: (context) =>
+            BiddingInputScreen(board: _currentBoard, initialBidding: _bidding),
       ),
     );
     if (result != null) {
+      final analysis = analyzeBidding(result, _currentBoard.dealer);
+      // Незавършен търг не се записва – иначе анонсите и договорът се разминават.
+      if (result.isNotEmpty && analysis.contract == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Търгът не е завършен – анонсите не са записани'),
+            ),
+          );
+        }
+        return;
+      }
       setState(() {
         _bidding = result;
 
         // Извличаме договора и декларанта от анонсите.
-        final analysis = analyzeBidding(_bidding, _currentBoard.dealer);
         if (analysis.contract != null) {
           _level = analysis.contract!.level;
           _suit = analysis.contract!.suit;
@@ -222,15 +233,16 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     child: GridView.builder(
                       controller: scrollController,
                       gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                        childAspectRatio: 1.2,
-                      ),
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 4,
+                            crossAxisSpacing: 10,
+                            mainAxisSpacing: 10,
+                            childAspectRatio: 1.2,
+                          ),
                       itemBuilder: (context, index) {
                         final boardNum = index + 1;
-                        final isUsed = widget.usedBoardNumbers.contains(boardNum) &&
+                        final isUsed =
+                            widget.usedBoardNumbers.contains(boardNum) &&
                             boardNum != widget.existingGame?.board.number;
                         final isSelected = boardNum == _currentBoard.number;
 
@@ -238,11 +250,28 @@ class _GameInputScreenState extends State<GameInputScreen> {
                           onTap: isUsed
                               ? null
                               : () {
-                            setState(() {
-                              _currentBoard = Board.auto(boardNum);
-                            });
-                            Navigator.pop(context);
-                          },
+                                  final board = Board.auto(boardNum);
+                                  // Анонсите са спрямо дилъра – при друг дилър не важат.
+                                  final clearBidding =
+                                      _bidding.isNotEmpty &&
+                                      board.dealer != _currentBoard.dealer;
+                                  setState(() {
+                                    if (clearBidding) _bidding = [];
+                                    _currentBoard = board;
+                                  });
+                                  Navigator.pop(context);
+                                  if (clearBidding) {
+                                    ScaffoldMessenger.of(
+                                      this.context,
+                                    ).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Анонсите са изчистени (друг дилър)',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
                           borderRadius: BorderRadius.circular(12),
                           child: Container(
                             decoration: BoxDecoration(
@@ -250,7 +279,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                                   ? theme.colorScheme.primary
                                   : isUsed
                                   ? theme.colorScheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.4)
+                                        .withValues(alpha: 0.4)
                                   : theme.colorScheme.surfaceContainerHigh,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
@@ -272,7 +301,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                                         ? theme.colorScheme.onPrimary
                                         : isUsed
                                         ? theme.colorScheme.onSurface
-                                        .withValues(alpha: 0.38)
+                                              .withValues(alpha: 0.38)
                                         : theme.colorScheme.onSurface,
                                   ),
                                 ),
@@ -309,7 +338,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.existingGame != null ? 'Редакция на игра' : 'Нова игра'),
+        title: Text(
+          widget.existingGame != null ? 'Редакция на игра' : 'Нова игра',
+        ),
         centerTitle: true,
         toolbarHeight: isLandscape ? 44 : kToolbarHeight,
       ),
@@ -325,9 +356,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
             style: FilledButton.styleFrom(
               minimumSize: Size.fromHeight(isLandscape ? 44 : 56),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              textStyle:
-              const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             onPressed: () {
               final game = _createGame();
@@ -410,8 +444,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
       decoration: BoxDecoration(
         color: theme.colorScheme.primaryContainer.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(12),
-        border:
-        Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.2)),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.2),
+        ),
       ),
       child: Text(
         _previewText,
@@ -464,8 +499,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                         Icon(
                           Icons.edit_outlined,
                           size: 18,
-                          color:
-                          theme.colorScheme.primary.withValues(alpha: 0.7),
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.7,
+                          ),
                         ),
                       ],
                     ),
@@ -550,9 +586,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Контракт',
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              'Контракт',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,
@@ -660,9 +699,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Декларант',
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              'Декларант',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
@@ -708,8 +750,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                   Expanded(
                     child: Text(
                       'Анонси',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                   Icon(
@@ -734,7 +777,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                   children: _bidding.map((b) {
                     return Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(6),
@@ -769,9 +814,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Резултат',
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              'Резултат',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -783,8 +831,11 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     if (_suit != null && _tricks != 6 + _level)
                       IconButton(
                         onPressed: () => setState(() => _tricks = 6 + _level),
-                        icon: Icon(Icons.refresh,
-                            color: theme.colorScheme.primary, size: 20),
+                        icon: Icon(
+                          Icons.refresh,
+                          color: theme.colorScheme.primary,
+                          size: 20,
+                        ),
                         tooltip: 'Върни на =',
                       ),
                     IconButton.filledTonal(
@@ -800,7 +851,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
                         textAlign: TextAlign.center,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.bold,
-                          color: _differenceColor() ??
+                          color:
+                              _differenceColor() ??
                               theme.textTheme.headlineSmall?.color,
                         ),
                       ),
@@ -829,8 +881,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     children: [
                       IconButton.filledTonal(
                         icon: const Icon(Icons.remove),
-                        onPressed:
-                        _hcp > 0 ? () => setState(() => _hcp--) : null,
+                        onPressed: _hcp > 0
+                            ? () => setState(() => _hcp--)
+                            : null,
                       ),
                       SizedBox(
                         width: 52,
@@ -844,8 +897,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       ),
                       IconButton.filledTonal(
                         icon: const Icon(Icons.add),
-                        onPressed:
-                        _hcp < 40 ? () => setState(() => _hcp++) : null,
+                        onPressed: _hcp < 40
+                            ? () => setState(() => _hcp++)
+                            : null,
                       ),
                     ],
                   ),

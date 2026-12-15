@@ -75,7 +75,7 @@ int getCommitment(int hcp, bool isVulnerable) {
     if (hcp <= 34) return 1500;
     if (hcp <= 35) return 1650;
     if (hcp <= 36) return 1800;
-    return 1950;
+    return 2000;
   }
 }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../models/models.dart';
 
 class BiddingInputScreen extends StatefulWidget {
@@ -166,8 +167,8 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
     final last = _lastBidder;
     if (last == null) return false;
     if (!_isDoubled) return false;
-    // Само опоненти на този, който е контрирал, могат да реконтрират.
-    return _isNS(last) != _isNS(_nextBidder);
+    // Само страната, казала договора (опонентите на контриралия), реконтрира.
+    return _isNS(last) == _isNS(_nextBidder);
   }
 
   // ==================== ЛОГИКА ====================
@@ -247,10 +248,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Анонси'),
-        centerTitle: true,
-      ),
+      appBar: AppBar(title: const Text('Анонси'), centerTitle: true),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -329,8 +327,9 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                   Icon(
                     Icons.chat_bubble_outline,
                     size: 28,
-                    color: theme.colorScheme.onSurfaceVariant
-                        .withValues(alpha: 0.4),
+                    color: theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.4,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -349,8 +348,9 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                 decoration: BoxDecoration(
                   color: r.isEven
                       ? Colors.transparent
-                      : theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.3),
+                      : theme.colorScheme.surfaceContainerHighest.withValues(
+                          alpha: 0.3,
+                        ),
                 ),
                 child: Row(
                   children: [
@@ -359,14 +359,14 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                         child: rows[r][i] == null
                             ? const SizedBox.shrink()
                             : Text(
-                          rows[r][i]!.display,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                            color: _bidColor(rows[r][i]!),
-                          ),
-                        ),
+                                rows[r][i]!.display,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 18,
+                                  color: _bidColor(rows[r][i]!),
+                                ),
+                              ),
                       ),
                   ],
                 ),
@@ -393,10 +393,10 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                       showCheckmark: false,
                       onSelected: levelEnabled
                           ? (selected) {
-                        setState(() {
-                          _selectedLevel = selected ? level : null;
-                        });
-                      }
+                              setState(() {
+                                _selectedLevel = selected ? level : null;
+                              });
+                            }
                           : null,
                     );
                   }),
@@ -409,7 +409,8 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                   runSpacing: 8,
                   children: Suit.values.map((suit) {
                     final suitColor = _suitColor(context, suit);
-                    final suitEnabled = enabled &&
+                    final suitEnabled =
+                        enabled &&
                         _selectedLevel != null &&
                         _isBidValid(_selectedLevel!, suit);
                     return Opacity(
@@ -427,10 +428,11 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                         showCheckmark: false,
                         onSelected: suitEnabled
                             ? (selected) =>
-                            _addBid(Bid.bid(_selectedLevel!, suit))
+                                  _addBid(Bid.bid(_selectedLevel!, suit))
                             : null,
-                        backgroundColor:
-                        theme.colorScheme.surfaceContainerHighest
+                        backgroundColor: theme
+                            .colorScheme
+                            .surfaceContainerHighest
                             .withValues(alpha: 0.5),
                         selectedColor: suitColor.withValues(alpha: 0.15),
                         side: BorderSide(

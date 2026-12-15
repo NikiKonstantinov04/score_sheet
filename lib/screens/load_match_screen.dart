@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
@@ -34,22 +35,33 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
     final data = await StorageService.loadMatchData(info.id);
     if (data == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Мачът не е намерен')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Мачът не е намерен')));
       return;
     }
 
-    final mode = MatchMode.values.byName(data['mode'] as String);
+    final MatchMode mode;
     Match? singleMatch;
     Match? table1;
     Match? table2;
-
-    if (mode == MatchMode.singleTable) {
-      singleMatch = Match.fromJson(data['singleMatch'] as Map<String, dynamic>);
-    } else {
-      table1 = Match.fromJson(data['table1'] as Map<String, dynamic>);
-      table2 = Match.fromJson(data['table2'] as Map<String, dynamic>);
+    try {
+      mode = MatchMode.values.byName(data['mode'] as String);
+      if (mode == MatchMode.singleTable) {
+        singleMatch = Match.fromJson(
+          data['singleMatch'] as Map<String, dynamic>,
+        );
+      } else {
+        table1 = Match.fromJson(data['table1'] as Map<String, dynamic>);
+        table2 = Match.fromJson(data['table2'] as Map<String, dynamic>);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Мачът е повреден и не може да се отвори'),
+        ),
+      );
+      return;
     }
 
     if (!mounted) return;
@@ -93,9 +105,8 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
     await StorageService.deleteMatch(info.id);
     await _loadMatches();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Мачът "${info.name}" е изтрит')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Мачът "${info.name}" е изтрит')));
   }
 
   @override
@@ -109,79 +120,87 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
             ? const Center(child: CircularProgressIndicator())
             : _matches!.isEmpty
             ? Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.folder_open,
-                size: 64,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Няма запазени мачове',
-                style: theme.textTheme.titleMedium,
-              ),
-            ],
-          ),
-        )
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.folder_open,
+                      size: 64,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Няма запазени мачове',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+              )
             : RefreshIndicator(
-          onRefresh: _loadMatches,
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-            itemCount: _matches!.length,
-            itemBuilder: (context, index) {
-              final info = _matches![index];
-              final isSingleTable = info.mode == MatchMode.singleTable;
+                onRefresh: _loadMatches,
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                  itemCount: _matches!.length,
+                  itemBuilder: (context, index) {
+                    final info = _matches![index];
+                    final isSingleTable = info.mode == MatchMode.singleTable;
+                    // StorageService маркира повредените записи с дата 0.
+                    final isCorrupt = info.savedAt.millisecondsSinceEpoch == 0;
 
-              return Dismissible(
-                key: Key(info.id),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  color: theme.colorScheme.errorContainer,
-                  child: Icon(
-                    Icons.delete_outline,
-                    color: theme.colorScheme.onErrorContainer,
-                  ),
+                    return Dismissible(
+                      key: Key(info.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 20),
+                        color: theme.colorScheme.errorContainer,
+                        child: Icon(
+                          Icons.delete_outline,
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
+                      ),
+                      onDismissed: (_) => _deleteMatch(info),
+                      child: Card(
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: ListTile(
+                          leading: Icon(
+                            isCorrupt
+                                ? Icons.error_outline
+                                : isSingleTable
+                                ? Icons.table_restaurant
+                                : Icons.groups,
+                            color: isCorrupt
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.primary,
+                          ),
+                          title: Text(
+                            info.name,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            isCorrupt
+                                ? 'Не може да се отвори – само изтриване'
+                                : '${isSingleTable ? 'Каре' : 'Отборно'} • '
+                                      '${info.savedAt.day}.${info.savedAt.month}.${info.savedAt.year} '
+                                      '${info.savedAt.hour}:${info.savedAt.minute.toString().padLeft(2, '0')}',
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _deleteMatch(info),
+                          ),
+                          onTap: () => _openMatch(info),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                onDismissed: (_) => _deleteMatch(info),
-                child: Card(
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: ListTile(
-                    leading: Icon(
-                      isSingleTable
-                          ? Icons.table_restaurant
-                          : Icons.groups,
-                      color: theme.colorScheme.primary,
-                    ),
-                    title: Text(
-                      info.name,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text(
-                      '${isSingleTable ? 'Каре' : 'Отборно'} • '
-                          '${info.savedAt.day}.${info.savedAt.month}.${info.savedAt.year} '
-                          '${info.savedAt.hour}:${info.savedAt.minute}',
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _deleteMatch(info),
-                    ),
-                    onTap: () => _openMatch(info),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
+              ),
       ),
     );
   }

@@ -15,7 +15,7 @@ class Bid {
   const Bid.double() : this._(type: BidType.double);
   const Bid.redouble() : this._(type: BidType.redouble);
   const Bid.bid(int level, Suit suit)
-      : this._(type: BidType.bid, level: level, suit: suit);
+    : this._(type: BidType.bid, level: level, suit: suit);
 
   bool get isBid => type == BidType.bid;
   bool get isPass => type == BidType.pass;
@@ -58,10 +58,12 @@ class Bid {
 /// Анализира анонсите и връща крайния договор и декларант.
 /// Връща (contract: null, declarer: null) ако търгът не е завършен.
 ({Contract? contract, Direction? declarer}) analyzeBidding(
-    List<Bid> bids,
-    Direction dealer,
-    ) {
-  if (bids.length < 4) {
+  List<Bid> bids,
+  Direction dealer,
+) {
+  // Търгът е завършен едва след 3 паса подред (или 4 паса).
+  if (bids.length < 4 ||
+      !bids.sublist(bids.length - 3).every((b) => b.isPass)) {
     return (contract: null, declarer: null);
   }
 
@@ -111,8 +113,7 @@ class Bid {
     if (bids[i].suit != lastBid.suit) continue;
     final playerIdx = (dealerIdx + i) % 4;
     final player = positions[playerIdx];
-    final playerIsNS =
-        player == Direction.north || player == Direction.south;
+    final playerIsNS = player == Direction.north || player == Direction.south;
     if (playerIsNS == isNS) {
       declarer = player;
       break;
@@ -122,12 +123,12 @@ class Bid {
   if (declarer == null) return (contract: null, declarer: null);
 
   return (
-  contract: Contract(
-    level: lastBid.level,
-    suit: lastBid.suit!,
-    doubled: doubled,
-    redoubled: redoubled,
-  ),
-  declarer: declarer,
+    contract: Contract(
+      level: lastBid.level,
+      suit: lastBid.suit!,
+      doubled: doubled,
+      redoubled: redoubled,
+    ),
+    declarer: declarer,
   );
 }

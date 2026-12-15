@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
+
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
 import 'game_input_screen.dart';
 import 'results_screen.dart';
+
 import 'package:qr_flutter/qr_flutter.dart';
+
 import '../services/qr_service.dart';
 import 'qr_scan_screen.dart';
+
 import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 
@@ -44,8 +49,8 @@ class _MatchScreenState extends State<MatchScreen> {
 
   bool get _isMobile =>
       !kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS);
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void initState() {
@@ -72,7 +77,9 @@ class _MatchScreenState extends State<MatchScreen> {
     final brightness = Theme.of(context).brightness;
     switch (suit) {
       case Suit.club:
-        return brightness == Brightness.dark ? Colors.grey.shade400 : Colors.grey.shade700;
+        return brightness == Brightness.dark
+            ? Colors.grey.shade400
+            : Colors.grey.shade700;
       case Suit.diamond:
         return Colors.orange.shade700;
       case Suit.heart:
@@ -156,9 +163,8 @@ class _MatchScreenState extends State<MatchScreen> {
     await _autoSave();
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Мачът "$name" е запазен')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Мачът "$name" е запазен')));
   }
 
   Future<void> _addGame() async {
@@ -169,8 +175,9 @@ class _MatchScreenState extends State<MatchScreen> {
     if (!mounted) return;
     if (_savedMatchId == null) return;
 
-    final usedBoardNumbers =
-    currentMatch.games.map((g) => g.board.number).toList();
+    final usedBoardNumbers = currentMatch.games
+        .map((g) => g.board.number)
+        .toList();
 
     final newGame = await Navigator.of(context).push<Game>(
       MaterialPageRoute(
@@ -191,19 +198,25 @@ class _MatchScreenState extends State<MatchScreen> {
       await _autoSave();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
-  void _removeGame(int boardNumber) {
+  Future<void> _removeGame(int boardNumber) async {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null) return;
     currentMatch.removeGameByBoardNumber(boardNumber);
     setState(() {});
-    _autoSave();
+    try {
+      await _autoSave();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
   }
 
   Future<void> _clearAllGames() async {
@@ -215,7 +228,8 @@ class _MatchScreenState extends State<MatchScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Изтриване на всички игри'),
         content: const Text(
-            'Сигурни ли сте, че искате да изтриете всички въведени игри за тази маса?'),
+          'Сигурни ли сте, че искате да изтриете всички въведени игри за тази маса?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -223,7 +237,8 @@ class _MatchScreenState extends State<MatchScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Изтрий'),
           ),
@@ -256,8 +271,9 @@ class _MatchScreenState extends State<MatchScreen> {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null) return;
 
-    final usedBoardNumbers =
-    currentMatch.games.map((g) => g.board.number).toList();
+    final usedBoardNumbers = currentMatch.games
+        .map((g) => g.board.number)
+        .toList();
     usedBoardNumbers.remove(game.board.number);
 
     final editedGame = await Navigator.of(context).push<Game>(
@@ -280,9 +296,8 @@ class _MatchScreenState extends State<MatchScreen> {
       await _autoSave();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -356,9 +371,8 @@ class _MatchScreenState extends State<MatchScreen> {
     final match = table == 1 ? _table1Match : _table2Match;
     if (match == null || match.games.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Няма данни за маса $table')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Няма данни за маса $table')));
       }
       return;
     }
@@ -381,6 +395,12 @@ class _MatchScreenState extends State<MatchScreen> {
             child: QrImageView(
               data: qrData,
               version: QrVersions.auto,
+              errorStateBuilder: (context, error) => const Center(
+                child: Text(
+                  'Масата е твърде голяма за един QR код',
+                  textAlign: TextAlign.center,
+                ),
+              ),
               backgroundColor: Colors.white,
               eyeStyle: const QrEyeStyle(
                 eyeShape: QrEyeShape.square,
@@ -405,9 +425,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
   Future<void> _scanQrData() async {
     final scannedData = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (context) => const QrScanScreen(),
-      ),
+      MaterialPageRoute(builder: (context) => const QrScanScreen()),
     );
 
     if (scannedData == null || !mounted) return;
@@ -415,9 +433,8 @@ class _MatchScreenState extends State<MatchScreen> {
     final payload = QrPayload.fromJsonString(scannedData);
     if (payload == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Невалиден QR код')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Невалиден QR код')));
       }
       return;
     }
@@ -467,6 +484,17 @@ class _MatchScreenState extends State<MatchScreen> {
       if (confirm != true) return;
     }
 
+    await _ensureSaved();
+    if (!mounted) return;
+    if (_savedMatchId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Импортът е отказан – мачът не е запазен'),
+        ),
+      );
+      return;
+    }
+
     setState(() {
       if (targetTable == 1) {
         _table1Match = payload.match;
@@ -479,12 +507,23 @@ class _MatchScreenState extends State<MatchScreen> {
         _table2Match?.sortGames();
       }
     });
+    try {
+      await _autoSave();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Грешка при запис: $e')));
+      }
+      return;
+    }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text(
-                'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable')),
+          content: Text(
+            'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable',
+          ),
+        ),
       );
     }
   }
@@ -494,7 +533,9 @@ class _MatchScreenState extends State<MatchScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Изтриване на борд'),
-        content: Text('Сигурни ли сте, че искате да изтриете борд $boardNumber?'),
+        content: Text(
+          'Сигурни ли сте, че искате да изтриете борд $boardNumber?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -516,7 +557,7 @@ class _MatchScreenState extends State<MatchScreen> {
   Future<void> _removeGameWithConfirmation(int boardNumber) async {
     final confirmed = await _confirmDeleteGame(boardNumber);
     if (confirmed && mounted) {
-      _removeGame(boardNumber);
+      await _removeGame(boardNumber);
     }
   }
 
@@ -551,7 +592,9 @@ class _MatchScreenState extends State<MatchScreen> {
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       appBar: AppBar(
-        title: Text(widget.mode == MatchMode.singleTable ? 'Каре' : 'Отборен мач'),
+        title: Text(
+          widget.mode == MatchMode.singleTable ? 'Каре' : 'Отборен мач',
+        ),
         centerTitle: true,
         toolbarHeight: isLandscape ? 44 : kToolbarHeight,
         actions: [
@@ -566,7 +609,10 @@ class _MatchScreenState extends State<MatchScreen> {
                   children: [
                     Icon(Icons.delete_sweep_outlined, color: Colors.red),
                     SizedBox(width: 8),
-                    Text('Изтрий всички игри', style: TextStyle(color: Colors.red)),
+                    Text(
+                      'Изтрий всички игри',
+                      style: TextStyle(color: Colors.red),
+                    ),
                   ],
                 ),
               ),
@@ -585,9 +631,7 @@ class _MatchScreenState extends State<MatchScreen> {
             ? _buildLandscapeLayout(theme)
             : _buildPortraitLayout(theme),
       ),
-      bottomNavigationBar: isLandscape
-          ? null
-          : _buildPortraitBottomBar(theme),
+      bottomNavigationBar: isLandscape ? null : _buildPortraitBottomBar(theme),
     );
   }
 
@@ -667,7 +711,9 @@ class _MatchScreenState extends State<MatchScreen> {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
+                color: theme.colorScheme.primaryContainer.withValues(
+                  alpha: 0.3,
+                ),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -700,7 +746,8 @@ class _MatchScreenState extends State<MatchScreen> {
       itemCount: currentMatch.games.length,
       itemBuilder: (context, index) {
         final game = currentMatch.games[index];
-        final declarerIsNS = game.declarer == Direction.north ||
+        final declarerIsNS =
+            game.declarer == Direction.north ||
             game.declarer == Direction.south;
         final displayScore = declarerIsNS ? game.score : -game.score;
         final isPositive = displayScore >= 0;
@@ -735,8 +782,10 @@ class _MatchScreenState extends State<MatchScreen> {
               side: BorderSide(color: theme.colorScheme.outlineVariant),
             ),
             child: ListTile(
-              contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 4,
+              ),
               onTap: () => _editGame(game),
               leading: CircleAvatar(
                 radius: 20,
@@ -754,7 +803,9 @@ class _MatchScreenState extends State<MatchScreen> {
                   Text(
                     '${game.contract.level}',
                     style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 18),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
                   ),
                   Text(
                     game.contract.suit.symbol,
@@ -765,13 +816,21 @@ class _MatchScreenState extends State<MatchScreen> {
                     ),
                   ),
                   if (game.contract.doubled)
-                    const Text(' X',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, color: Colors.red)),
+                    const Text(
+                      ' X',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.red,
+                      ),
+                    ),
                   if (game.contract.redoubled)
-                    const Text(' XX',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, color: Colors.blue)),
+                    const Text(
+                      ' XX',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.blue,
+                      ),
+                    ),
                   const SizedBox(width: 8),
                   Text(
                     'от ${_getDeclarerLetter(game.declarer)}',
@@ -790,7 +849,9 @@ class _MatchScreenState extends State<MatchScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: isPositive
                           ? Colors.green.withValues(alpha: 0.1)

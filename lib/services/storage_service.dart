@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/match.dart';
 import '../scoring/scoring.dart';
 
@@ -76,9 +78,20 @@ class StorageService {
     final list = <SavedMatchInfo>[];
     for (final key in keys) {
       final jsonString = prefs.getString(key);
-      if (jsonString != null) {
+      if (jsonString == null) continue;
+      try {
         final map = jsonDecode(jsonString) as Map<String, dynamic>;
         list.add(SavedMatchInfo.fromJson(map));
+      } catch (_) {
+        // Повреден запис: показваме го, за да може да се изтрие от списъка.
+        list.add(
+          SavedMatchInfo(
+            id: key.substring(_matchPrefix.length),
+            name: 'Повреден запис',
+            mode: MatchMode.singleTable,
+            savedAt: DateTime.fromMillisecondsSinceEpoch(0),
+          ),
+        );
       }
     }
     return list;

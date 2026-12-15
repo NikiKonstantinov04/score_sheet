@@ -9,7 +9,8 @@ class QrScanScreen extends StatefulWidget {
   State<QrScanScreen> createState() => _QrScanScreenState();
 }
 
-class _QrScanScreenState extends State<QrScanScreen> with WidgetsBindingObserver {
+class _QrScanScreenState extends State<QrScanScreen>
+    with WidgetsBindingObserver {
   final MobileScannerController controller = MobileScannerController();
   bool _hasPermission = false;
   bool _isLoading = true;
@@ -33,6 +34,13 @@ class _QrScanScreenState extends State<QrScanScreen> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Връщане от настройките: разрешението може вече да е дадено.
+    if (state == AppLifecycleState.resumed && !_hasPermission) {
+      Permission.camera.status.then((s) {
+        if (mounted && s.isGranted) setState(() => _hasPermission = true);
+      });
+      return;
+    }
     if (!controller.value.hasCameraPermission) return;
     switch (state) {
       case AppLifecycleState.resumed:
@@ -83,30 +91,27 @@ class _QrScanScreenState extends State<QrScanScreen> with WidgetsBindingObserver
           ? const Center(child: CircularProgressIndicator())
           : !_hasPermission
           ? Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.no_photography, size: 64),
-              const SizedBox(height: 16),
-              const Text(
-                'Няма достъп до камерата.\nМоля, разрешете достъп от настройките.',
-                textAlign: TextAlign.center,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.no_photography, size: 64),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Няма достъп до камерата.\nМоля, разрешете достъп от настройките.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () => openAppSettings(),
+                      child: const Text('Отвори настройки'),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => openAppSettings(),
-                child: const Text('Отвори настройки'),
-              ),
-            ],
-          ),
-        ),
-      )
-          : MobileScanner(
-        controller: controller,
-        onDetect: _onDetect,
-      ),
+            )
+          : MobileScanner(controller: controller, onDetect: _onDetect),
     );
   }
 }
