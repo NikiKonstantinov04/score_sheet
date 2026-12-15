@@ -98,3 +98,46 @@ int getCommitmentForSide(int nsHcp, Zones zone, bool forNS) {
 
   return getCommitment(hcp, isVulnerable);
 }
+/// Резултат от каре за един борд.
+class KareResult {
+  /// true, ако NS е по-силната линия (повече HCP). При 20–20 е NS със задължение 0.
+  final bool strongIsNS;
+
+  /// Задължението на по-силната линия (според нейните HCP и нейната зона).
+  final int commitment;
+
+  /// Краен резултат от гледна точка на NS.
+  final int netNS;
+
+  const KareResult({
+    required this.strongIsNS,
+    required this.commitment,
+    required this.netNS,
+  });
+
+  /// 'NS' или 'EW' – чие е задължението.
+  String get strongSide => strongIsNS ? 'NS' : 'EW';
+}
+
+/// Изчислява крайния резултат в каре.
+///
+/// Задължението се взима за линията с повече HCP, според нейната зона.
+/// Краен резултат (за силната линия) = резултат (за силната линия) − задължение.
+///
+/// [nsScore] – резултатът от борда от гледна точка на NS.
+/// [nsHcp] – HCP на NS.
+KareResult calculateKare({
+  required int nsScore,
+  required int nsHcp,
+  required Zones zone,
+}) {
+  final strongIsNS = nsHcp >= 20;
+  final commitment = getCommitmentForSide(nsHcp, zone, strongIsNS);
+  final strongScore = strongIsNS ? nsScore : -nsScore;
+  final strongNet = strongScore - commitment;
+  return KareResult(
+    strongIsNS: strongIsNS,
+    commitment: commitment,
+    netNS: strongIsNS ? strongNet : -strongNet,
+  );
+}

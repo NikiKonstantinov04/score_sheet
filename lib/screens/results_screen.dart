@@ -85,12 +85,14 @@ class ResultsScreen extends StatelessWidget {
       for (final game in match.games) {
         final declarerIsNS = game.declarer == Direction.north ||
             game.declarer == Direction.south;
-        final commitment = game.hcp != null
-            ? getCommitmentForSide(game.hcp!, game.board.zone, declarerIsNS)
-            : 0;
         final nsScore = declarerIsNS ? game.score : -game.score;
-        final netScore =
-        declarerIsNS ? nsScore - commitment : nsScore + commitment;
+        final kare = game.hcp != null
+            ? calculateKare(
+                nsScore: nsScore, nsHcp: game.hcp!, zone: game.board.zone)
+            : null;
+        final commitmentStr =
+            kare != null ? '${kare.commitment} (${kare.strongSide})' : '0';
+        final netScore = kare?.netNS ?? nsScore;
         final imp =
         scoring.getBoardImps(game.board.number, perspectiveNS: true);
         final contractStr = '${game.contract.level}${game.contract.suit.symbol}'
@@ -99,7 +101,7 @@ class ResultsScreen extends StatelessWidget {
 
         buffer.writeln(
           '${game.board.number} | $contractStr | ${_getDeclarerLetter(game.declarer)} '
-              '| ${game.hcp ?? "-"} | $commitment | $nsScore | $netScore | $imp',
+              '| ${game.hcp ?? "-"} | $commitmentStr | $nsScore | $netScore | $imp',
         );
       }
 
@@ -263,15 +265,20 @@ class ResultsScreen extends StatelessWidget {
                             game.declarer == Direction.north ||
                                 game.declarer == Direction.south;
 
-                        final commitment = game.hcp != null
-                            ? getCommitmentForSide(
-                            game.hcp!, game.board.zone, declarerIsNS)
-                            : 0;
-
                         final nsScore = declarerIsNS ? game.score : -game.score;
-                        final netScore = declarerIsNS
-                            ? nsScore - commitment
-                            : nsScore + commitment;
+
+                        // Задължението е на линията с повече HCP
+                        final kare = game.hcp != null
+                            ? calculateKare(
+                                nsScore: nsScore,
+                                nsHcp: game.hcp!,
+                                zone: game.board.zone,
+                              )
+                            : null;
+                        final commitmentStr = kare != null
+                            ? '${kare.commitment} (${kare.strongSide})'
+                            : '0';
+                        final netScore = kare?.netNS ?? nsScore;
 
                         final imp = scoring.getBoardImps(
                           game.board.number,
@@ -304,7 +311,7 @@ class ResultsScreen extends StatelessWidget {
                               style: const TextStyle(fontWeight: FontWeight.bold),
                             )),
                             DataCell(Text(game.hcp?.toString() ?? '--')),
-                            DataCell(Text('$commitment')),
+                            DataCell(Text(commitmentStr)),
                             DataCell(_buildScoreText(context, nsScore)),
                             DataCell(_buildScoreText(context, netScore)),
                             DataCell(_buildImpBadge(context, imp)),

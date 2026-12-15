@@ -5,6 +5,8 @@ import 'package:score_sheet/models/contract.dart';
 import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
 import 'package:score_sheet/scoring/scoring.dart';
+import 'package:score_sheet/scoring/kare.dart';
+
 void main() {
   group('Board', () {
     test('автоматично определя зона и дилър', () {
@@ -44,7 +46,12 @@ void main() {
 
     test('не може едновременно контра и реконтра', () {
       expect(
-            () => Contract(level: 2, suit: Suit.heart, doubled: true, redoubled: true),
+        () => Contract(
+          level: 2,
+          suit: Suit.heart,
+          doubled: true,
+          redoubled: true,
+        ),
         throwsArgumentError,
       );
     });
@@ -158,7 +165,43 @@ void main() {
       expect(scoreToImps(50), 2);
       expect(scoreToImps(89), 2);
       expect(scoreToImps(90), 3);
-      // ... може да добавите още
+    });
+
+    test('всички граници от таблицата на WBF', () {
+      // [най-малка разлика, най-голяма разлика, IMP]
+      const table = [
+        [0, 10, 0],
+        [20, 40, 1],
+        [50, 80, 2],
+        [90, 120, 3],
+        [130, 160, 4],
+        [170, 210, 5],
+        [220, 260, 6],
+        [270, 310, 7],
+        [320, 360, 8],
+        [370, 420, 9],
+        [430, 490, 10],
+        [500, 590, 11],
+        [600, 740, 12],
+        [750, 890, 13],
+        [900, 1090, 14],
+        [1100, 1290, 15],
+        [1300, 1490, 16],
+        [1500, 1740, 17],
+        [1750, 1990, 18],
+        [2000, 2240, 19],
+        [2250, 2490, 20],
+        [2500, 2990, 21],
+        [3000, 3490, 22],
+        [3500, 3990, 23],
+        [4000, 7600, 24],
+      ];
+      for (final row in table) {
+        for (final score in [row[0], row[1]]) {
+          expect(scoreToImps(score), row[2], reason: 'разлика $score');
+          expect(scoreToImps(-score), -row[2], reason: 'разлика -$score');
+        }
+      }
     });
 
     test('отрицателни резултати', () {
@@ -211,19 +254,23 @@ void main() {
     test('totalNSScore', () {
       final match = Match();
       // NS играе 4♠ точно: +420 за NS
-      match.addGame(Game(
-        board: Board.auto(1),
-        contract: Contract(level: 4, suit: Suit.spade),
-        declarer: Direction.south,
-        tricksWon: 10,
-      ));
+      match.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.south,
+          tricksWon: 10,
+        ),
+      );
       // EW играе 3NT точно: резултат +400 за EW => -400 за NS
-      match.addGame(Game(
-        board: Board.auto(2),
-        contract: Contract(level: 3, suit: Suit.noTrump),
-        declarer: Direction.east,
-        tricksWon: 9,
-      ));
+      match.addGame(
+        Game(
+          board: Board.auto(2),
+          contract: Contract(level: 3, suit: Suit.noTrump),
+          declarer: Direction.east,
+          tricksWon: 9,
+        ),
+      );
       expect(match.totalNSScore, 420 - 400);
     });
   });
@@ -231,12 +278,14 @@ void main() {
   group('MatchScoring', () {
     test('каре IMP', () {
       final match = Match();
-      match.addGame(Game(
-        board: Board.auto(1),
-        contract: Contract(level: 4, suit: Suit.spade),
-        declarer: Direction.south,
-        tricksWon: 10,
-      ));
+      match.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.south,
+          tricksWon: 10,
+        ),
+      );
       final scoring = MatchScoring.single(match);
       expect(scoring.getTotalImps(perspectiveNS: true), 9);
       expect(scoring.getTotalImps(perspectiveNS: false), -9);
@@ -244,20 +293,24 @@ void main() {
 
     test('отборен мач IMP', () {
       final match1 = Match();
-      match1.addGame(Game(
-        board: Board.auto(1),
-        contract: Contract(level: 4, suit: Suit.spade),
-        declarer: Direction.south,
-        tricksWon: 10,
-      ));
+      match1.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.south,
+          tricksWon: 10,
+        ),
+      );
 
       final match2 = Match();
-      match2.addGame(Game(
-        board: Board.auto(1),
-        contract: Contract(level: 3, suit: Suit.noTrump),
-        declarer: Direction.east,
-        tricksWon: 9,
-      ));
+      match2.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 3, suit: Suit.noTrump),
+          declarer: Direction.east,
+          tricksWon: 9,
+        ),
+      );
 
       final teamMatch = TeamMatch(table1: match1, table2: match2);
       final scoring = MatchScoring.team(teamMatch);
@@ -267,17 +320,111 @@ void main() {
 
     test('хвърля грешка при липсваща игра в отборен мач', () {
       final match1 = Match();
-      match1.addGame(Game(
-        board: Board.auto(1),
-        contract: Contract(level: 4, suit: Suit.spade),
-        declarer: Direction.south,
-        tricksWon: 10,
-      ));
+      match1.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.south,
+          tricksWon: 10,
+        ),
+      );
       final match2 = Match(); // празен
 
       final teamMatch = TeamMatch(table1: match1, table2: match2);
       final scoring = MatchScoring.team(teamMatch);
-      expect(() => scoring.getBoardImps(1, perspectiveNS: true), throwsStateError);
+      expect(
+        () => scoring.getBoardImps(1, perspectiveNS: true),
+        throwsStateError,
+      );
+    });
+  });
+
+  group('Наказания с контра/реконтра в зона', () {
+    // Борд 4 – всички в зона
+    test('4 паднали с контра в зона = -1100', () {
+      final game = Game(
+        board: Board.auto(4),
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.north,
+        tricksWon: 6,
+      );
+      expect(game.score, -1100);
+    });
+
+    test('5 паднали с контра в зона = -1400', () {
+      final game = Game(
+        board: Board.auto(4),
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.north,
+        tricksWon: 5,
+      );
+      expect(game.score, -1400);
+    });
+
+    test('4 паднали с реконтра в зона = -2200', () {
+      final game = Game(
+        board: Board.auto(4),
+        contract: Contract(level: 4, suit: Suit.heart, redoubled: true),
+        declarer: Direction.north,
+        tricksWon: 6,
+      );
+      expect(game.score, -2200);
+    });
+
+    test('4 паднали с контра извън зона = -800', () {
+      final game = Game(
+        board: Board.auto(1),
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.north,
+        tricksWon: 6,
+      );
+      expect(game.score, -800);
+    });
+  });
+
+  group('Каре – задължение на по-силната линия', () {
+    test('EW имат 34 HCP, вземат 680 → NS +320', () {
+      final r = calculateKare(nsScore: -680, nsHcp: 6, zone: Zones.none);
+      expect(r.strongIsNS, false);
+      expect(r.commitment, 1000);
+      expect(r.netNS, 320);
+    });
+
+    test('NS имат 34 HCP, вземат 680 → NS -320', () {
+      final r = calculateKare(nsScore: 680, nsHcp: 34, zone: Zones.none);
+      expect(r.strongIsNS, true);
+      expect(r.commitment, 1000);
+      expect(r.netNS, -320);
+    });
+
+    test('20–20 HCP → задължение 0', () {
+      final r = calculateKare(nsScore: 110, nsHcp: 20, zone: Zones.all);
+      expect(r.commitment, 0);
+      expect(r.netNS, 110);
+    });
+
+    test('Взима се зоната на по-силната линия (EW в зона, 34 HCP)', () {
+      // EW в зона, задължение 1500; вземат 620 → EW -880 → NS +880
+      final r = calculateKare(nsScore: -620, nsHcp: 6, zone: Zones.ew);
+      expect(r.commitment, 1500);
+      expect(r.netNS, 880);
+    });
+
+    test('IMP в каре използват същата логика', () {
+      // Борд 1 (никой в зона), EW декларант, 4♠ +2 = 480
+      final match = Match();
+      match.addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 4, suit: Suit.spade),
+          declarer: Direction.east,
+          tricksWon: 12,
+          hcp: 6,
+        ),
+      );
+      final scoring = MatchScoring.single(match);
+      // EW: 480 - 1000 = -520 → NS +520 → 11 IMP
+      expect(scoring.getBoardImps(1, perspectiveNS: true), 11);
     });
   });
 }

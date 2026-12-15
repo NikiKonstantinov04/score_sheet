@@ -150,12 +150,12 @@ class Game {
     } else if (doubled) {
       // Контра
       penaltySteps = vulnerable
-          ? [200, 300, 300, 400]  // 1-ва=200, 2-ра=300, 3-та=300, 4-та+=400
+          ? [200, 300, 300, 300]  // 1-ва=200, всяка следваща=300
           : [100, 200, 200, 300]; // 1-ва=100, 2-ра=200, 3-та=200, 4-та+=300
     } else {
       // Реконтра (удвоява контра)
       penaltySteps = vulnerable
-          ? [400, 600, 600, 800]
+          ? [400, 600, 600, 600]  // 1-ва=400, всяка следваща=600
           : [200, 400, 400, 600];
     }
 
@@ -198,6 +198,9 @@ class Game {
       declarer: Direction.values.byName(json['declarer'] as String),
       tricksWon: json['tricksWon'] as int,
       hcp: json['hcp'] as int?,
+      bidding: (json['bidding'] as List<dynamic>? ?? [])
+          .map((b) => Bid.fromJson(b as Map<String, dynamic>))
+          .toList(),
     );
   }
 }
