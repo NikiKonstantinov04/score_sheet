@@ -6,16 +6,16 @@ import 'bid.dart';
 /// Игра (раздаване) – съдържа борд, договор, декларант и брой взети взятки.
 class Game {
   final Board board;
-  final Contract contract;
-  final Direction declarer;
+  final Contract? contract; // null при четири паса
+  final Direction? declarer; // null при четири паса
   final int tricksWon;
   final int? hcp; // оньорни точки на линията (само за каре)
   final List<Bid> bidding;
 
   Game({
     required this.board,
-    required this.contract,
-    required this.declarer,
+    required Contract this.contract,
+    required Direction this.declarer,
     required this.tricksWon,
     this.hcp,
     this.bidding = const [],
@@ -25,11 +25,23 @@ class Game {
     }
   }
 
+  /// Борд с четири паса – без договор и декларант, 0 точки.
+  Game.passedOut({required this.board, this.hcp, this.bidding = const []})
+    : contract = null,
+      declarer = null,
+      tricksWon = 0;
+
+  /// Всички са казали пас.
+  bool get isPassedOut => contract == null;
+
   /// Изчислява резултата в точки (положителен за страната на декларанта).
   /// Използва стандартния бридж скоринг.
   int get score => _calculateScore();
 
   int _calculateScore() {
+    final contract = this.contract;
+    if (contract == null) return 0;
+
     final level = contract.level;
     final suit = contract.suit;
     final doubled = contract.doubled;
@@ -183,24 +195,37 @@ class Game {
   ///Метод за записване и четене в паметта на устройството
   Map<String, dynamic> toJson() => {
     'boardNumber': board.number,
-    'contract': contract.toJson(),
-    'declarer': declarer.name,
-    'tricksWon': tricksWon,
+    if (isPassedOut)
+      'passedOut': true
+    else ...{
+      'contract': contract!.toJson(),
+      'declarer': declarer!.name,
+      'tricksWon': tricksWon,
+    },
     'hcp': hcp,
     if (bidding.isNotEmpty)
       'bidding': bidding.map((b) => b.toJson()).toList(),
   };
 
   factory Game.fromJson(Map<String, dynamic> json) {
+    final board = Board.auto(json['boardNumber'] as int);
+    final hcp = json['hcp'] as int?;
+    final bidding = (json['bidding'] as List<dynamic>? ?? [])
+        .map((b) => Bid.fromJson(b as Map<String, dynamic>))
+        .toList();
+
+    // Старите записи нямат това поле – те винаги имат договор.
+    if (json['passedOut'] as bool? ?? false) {
+      return Game.passedOut(board: board, hcp: hcp, bidding: bidding);
+    }
+
     return Game(
-      board: Board.auto(json['boardNumber'] as int),
+      board: board,
       contract: Contract.fromJson(json['contract'] as Map<String, dynamic>),
       declarer: Direction.values.byName(json['declarer'] as String),
       tricksWon: json['tricksWon'] as int,
-      hcp: json['hcp'] as int?,
-      bidding: (json['bidding'] as List<dynamic>? ?? [])
-          .map((b) => Bid.fromJson(b as Map<String, dynamic>))
-          .toList(),
+      hcp: hcp,
+      bidding: bidding,
     );
   }
 }

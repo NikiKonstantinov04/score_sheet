@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/app.dart';
+import 'package:score_sheet/models/models.dart';
+import 'package:score_sheet/screens/results_screen.dart';
+import 'package:score_sheet/scoring/scoring.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -50,6 +54,53 @@ void main() {
     expect(find.text('Анонси'), findsOneWidget);
     expect(find.text('DEALER'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Експорт: отрицателният общ резултат е с правилен знак', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    // 1NT от E, 7 взятки: NS -90 → -3 IMP.
+    final match = Match()
+      ..addGame(
+        Game(
+          board: Board.auto(1),
+          contract: Contract(level: 1, suit: Suit.noTrump),
+          declarer: Direction.east,
+          tricksWon: 7,
+          hcp: 20,
+        ),
+      );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultsScreen(mode: MatchMode.singleTable, singleMatch: match),
+      ),
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(IconButton),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(copied, contains('Общо IMP – NS: -3  |  EW: +3'));
   });
 
   testWidgets('Отборно: отваря екрана с двете маси', (tester) async {

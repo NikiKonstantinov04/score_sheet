@@ -171,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     return Material(
                       color: theme.colorScheme.surfaceContainerHighest
                           .withValues(alpha: 0.7),
-                      shape: const CircleBorder(),
+                      shape: const StadiumBorder(),
                       // Надпис до иконката – иначе „A“ не говори нищо.
                       child: TextButton.icon(
                         icon: Icon(icon),

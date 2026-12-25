@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'screens/home_screen.dart';
 import 'services/theme_service.dart';
 
 class BridgeScoreApp extends StatelessWidget {
   const BridgeScoreApp({super.key});
+
+  static final _navigator = GlobalKey<NavigatorState>();
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +26,15 @@ class BridgeScoreApp extends StatelessWidget {
         return MaterialApp(
           title: 'Bridge Scorer',
           debugShowCheckedModeBanner: false,
+          navigatorKey: _navigator,
+          // Esc връща назад от всеки екран (на Windows няма бутон „Назад“).
+          builder: (context, child) => CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  _navigator.currentState?.maybePop(),
+            },
+            child: child!,
+          ),
           theme: ThemeData(
             useMaterial3: true,
             visualDensity: VisualDensity.adaptivePlatformDensity,

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
+import '../widgets/game_colors.dart';
+import '../widgets/score_side.dart';
 import 'game_input_screen.dart';
 import 'results_screen.dart';
 
@@ -19,6 +21,37 @@ import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 
 /// Екран за провеждане на мач – показва игрите и позволява добавяне.
+/// Пита за име на мач. Връща null при отказ или празно име.
+Future<String?> askMatchName(BuildContext context, String initialName) async {
+  final controller = TextEditingController(text: initialName);
+  final name = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Име на мача'),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        onSubmitted: (text) => Navigator.pop(context, text.trim()),
+        decoration: const InputDecoration(
+          labelText: 'Име',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отказ'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, controller.text.trim()),
+          child: const Text('Запази'),
+        ),
+      ],
+    ),
+  );
+  return name == null || name.isEmpty ? null : name;
+}
+
 class MatchScreen extends StatefulWidget {
   final MatchMode mode;
   final Match? existingSingleMatch;
@@ -75,24 +108,6 @@ class _MatchScreenState extends State<MatchScreen> {
     return _selectedTable == 1 ? _table1Match : _table2Match;
   }
 
-  Color _getSuitColor(BuildContext context, Suit suit) {
-    final brightness = Theme.of(context).brightness;
-    switch (suit) {
-      case Suit.club:
-        return brightness == Brightness.dark
-            ? Colors.grey.shade400
-            : Colors.grey.shade700;
-      case Suit.diamond:
-        return Colors.orange.shade700;
-      case Suit.heart:
-        return Colors.red.shade700;
-      case Suit.spade:
-        return brightness == Brightness.dark ? Colors.white : Colors.black;
-      case Suit.noTrump:
-        return brightness == Brightness.dark ? Colors.white : Colors.black;
-    }
-  }
-
   String _getDeclarerLetter(Direction declarer) {
     switch (declarer) {
       case Direction.north:
@@ -128,35 +143,8 @@ class _MatchScreenState extends State<MatchScreen> {
     final now = DateTime.now();
     final defaultName =
         'Мач ${now.day}.${now.month}.${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    final controller = TextEditingController(text: defaultName);
-
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Име на мача'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Име',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Отказ'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Запази'),
-          ),
-        ],
-      ),
-    );
-
-    if (!mounted) return;
-    if (name == null || name.isEmpty) return;
+    final name = await askMatchName(context, defaultName);
+    if (!mounted || name == null) return;
 
     final id = DateTime.now().millisecondsSinceEpoch.toString();
     _savedMatchId = id;
@@ -169,9 +157,10 @@ class _MatchScreenState extends State<MatchScreen> {
         .showSnackBar(SnackBar(content: Text('Мачът "$name" е запазен')));
   }
 
-  Future<void> _addGame() async {
+  Future<void> _addGame([int firstBoard = 1]) async {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null) return;
+    _hideUndo();
 
     await _ensureSaved();
     if (!mounted) return;
@@ -181,11 +170,14 @@ class _MatchScreenState extends State<MatchScreen> {
         .map((g) => g.board.number)
         .toList();
 
+    var next = false;
     final newGame = await Navigator.of(context).push<Game>(
       MaterialPageRoute(
         builder: (context) => GameInputScreen(
           usedBoardNumbers: usedBoardNumbers,
           showHcpField: widget.mode == MatchMode.singleTable,
+          firstBoard: firstBoard,
+          onNext: () => next = true,
         ),
       ),
     );
@@ -193,23 +185,35 @@ class _MatchScreenState extends State<MatchScreen> {
     if (!mounted) return;
     if (newGame == null) return;
 
+    final saved = await _insertGame(currentMatch, newGame);
+    if (saved && next && mounted) await _addGame(newGame.board.number + 1);
+  }
+
+  /// Добавя игра и записва мача. При грешка показва съобщение и връща false.
+  Future<bool> _insertGame(Match match, Game game) async {
     try {
-      currentMatch.addGame(newGame);
-      currentMatch.sortGames();
+      match.addGame(game);
+      match.sortGames();
       setState(() {});
       await _autoSave();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.toString())));
       }
+      return false;
     }
   }
+
+  /// „Върни“ важи само докато сме на списъка – после бордът може да е зает.
+  void _hideUndo() => ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
   Future<void> _removeGame(int boardNumber) async {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null) return;
-    currentMatch.removeGameByBoardNumber(boardNumber);
+    final removed = currentMatch.removeGameByBoardNumber(boardNumber);
+    if (removed == null) return;
     setState(() {});
     try {
       await _autoSave();
@@ -218,7 +222,24 @@ class _MatchScreenState extends State<MatchScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.toString())));
       }
+      return;
     }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Борд $boardNumber е изтрит'),
+          duration: const Duration(seconds: 6),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Върни',
+            onPressed: () {
+              if (mounted) _insertGame(currentMatch, removed);
+            },
+          ),
+        ),
+      );
   }
 
   Future<void> _clearAllGames() async {
@@ -272,6 +293,7 @@ class _MatchScreenState extends State<MatchScreen> {
   Future<void> _editGame(Game game) async {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null) return;
+    _hideUndo();
 
     final usedBoardNumbers = currentMatch.games
         .map((g) => g.board.number)
@@ -306,6 +328,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
   Future<void> _showQrOptions() async {
     if (widget.mode != MatchMode.teamMatch) return;
+    _hideUndo();
 
     final bool canScan = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
@@ -563,26 +586,42 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
-  String _getSummary() {
-    if (widget.mode == MatchMode.singleTable) {
-      if (_singleMatch == null || _singleMatch!.games.isEmpty) {
-        return 'Все още няма игри';
-      }
-      final scoring = MatchScoring.single(_singleMatch!);
-      final nsImps = scoring.getTotalImps(perspectiveNS: true);
-      final ewImps = -nsImps;
-      return 'NS: ${nsImps >= 0 ? "+$nsImps" : nsImps} IMP  •  EW: ${ewImps >= 0 ? "+$ewImps" : ewImps} IMP';
+  /// Общият резултат с големи числа или пояснение, ако още няма какво да се брои.
+  Widget _buildSummary(ThemeData theme) {
+    final isKare = widget.mode == MatchMode.singleTable;
+    final String? message;
+    if (isKare) {
+      message = _singleMatch!.games.isEmpty ? 'Все още няма игри' : null;
     } else {
-      if (_table1Match == null || _table2Match == null) {
-        return 'Все още няма игри';
-      }
-      if (_table1Match!.games.isEmpty || _table2Match!.games.isEmpty) {
-        return 'Въведете игри и на двете маси';
-      }
-      final teamMatch = TeamMatch(table1: _table1Match!, table2: _table2Match!);
-      final teamA = teamMatch.getTotalImpsForTeamA();
-      return 'Отбор A: ${teamA >= 0 ? "+$teamA" : teamA} IMP  •  Отбор B: ${-teamA >= 0 ? "+${-teamA}" : -teamA} IMP';
+      message = _table1Match!.games.isEmpty || _table2Match!.games.isEmpty
+          ? 'Въведете игри и на двете маси'
+          : null;
     }
+    if (message != null) {
+      return Text(
+        message,
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.bold,
+        ),
+      );
+    }
+
+    final imps = isKare
+        ? MatchScoring.single(_singleMatch!).getTotalImps(perspectiveNS: true)
+        : TeamMatch(
+            table1: _table1Match!,
+            table2: _table2Match!,
+          ).getTotalImpsForTeamA();
+    return Row(
+      children: [
+        Expanded(
+          child: ScoreSide(label: isKare ? 'NS' : 'Отбор A', value: imps),
+        ),
+        Expanded(
+          child: ScoreSide(label: isKare ? 'EW' : 'Отбор B', value: -imps),
+        ),
+      ],
+    );
   }
 
   @override
@@ -628,10 +667,15 @@ class _MatchScreenState extends State<MatchScreen> {
             ),
         ],
       ),
-      body: SafeArea(
-        child: isLandscape
-            ? _buildLandscapeLayout(theme)
-            : _buildPortraitLayout(theme),
+      body: PopScope(
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) _hideUndo();
+        },
+        child: SafeArea(
+          child: isLandscape
+              ? _buildLandscapeLayout(theme)
+              : _buildPortraitLayout(theme),
+        ),
       ),
       bottomNavigationBar: isLandscape ? null : _buildPortraitBottomBar(theme),
     );
@@ -771,7 +815,10 @@ class _MatchScreenState extends State<MatchScreen> {
           final scoreLabel = isKare
               ? '${isPositive ? "+$displayScore" : displayScore} IMP'
               : 'NS ${isPositive ? "+$displayScore" : displayScore}';
-          final suitColor = _getSuitColor(context, game.contract.suit);
+          final scoreColor = isPositive
+              ? positiveColor(context)
+              : negativeColor(context);
+          final contract = game.contract; // null при четири паса
 
           return Dismissible(
             key: Key('game_${game.board.number}'),
@@ -820,48 +867,58 @@ class _MatchScreenState extends State<MatchScreen> {
                 ),
                 title: Row(
                   children: [
-                    Text(
-                      '${game.contract.level}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
-                      ),
-                    ),
-                    Text(
-                      game.contract.suit.symbol,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 20,
-                        color: suitColor,
-                      ),
-                    ),
-                    if (game.contract.doubled)
+                    if (contract == null)
                       const Text(
-                        ' X',
+                        'Всички пас',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Colors.red,
+                          fontSize: 18,
+                        ),
+                      )
+                    else ...[
+                      Text(
+                        '${contract.level}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
                         ),
                       ),
-                    if (game.contract.redoubled)
-                      const Text(
-                        ' XX',
+                      Text(
+                        contract.suit.symbol,
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Colors.blue,
+                          fontSize: 20,
+                          color: suitColor(context, contract.suit),
                         ),
                       ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'от ${_getDeclarerLetter(game.declarer)}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                      if (contract.doubled)
+                        Text(
+                          ' X',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: negativeColor(context),
+                          ),
+                        ),
+                      if (contract.redoubled)
+                        Text(
+                          ' XX',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: redoubleColor(context),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'от ${_getDeclarerLetter(game.declarer!)}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
                 subtitle: Text(
-                  'Взети: ${game.tricksWon} взятки • '
+                  '${game.isPassedOut ? '' : 'Взети: ${game.tricksWon} взятки • '}'
                   '${isKare ? 'NS ${nsScore >= 0 ? "+$nsScore" : nsScore} т. • ' : ''}'
                   'Зона: ${game.board.zone.bgName}',
                   style: theme.textTheme.bodySmall,
@@ -875,9 +932,7 @@ class _MatchScreenState extends State<MatchScreen> {
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: isPositive
-                            ? Colors.green.withValues(alpha: 0.1)
-                            : Colors.red.withValues(alpha: 0.1),
+                        color: scoreColor.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -885,9 +940,7 @@ class _MatchScreenState extends State<MatchScreen> {
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 15,
-                          color: isPositive
-                              ? Colors.green.shade700
-                              : Colors.red.shade700,
+                          color: scoreColor,
                         ),
                       ),
                     ),
@@ -935,7 +988,7 @@ class _MatchScreenState extends State<MatchScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'ТЕКУЩ РЕЗУЛТАТ',
+                        'РЕЗУЛТАТ В IMP',
                         style: theme.textTheme.labelSmall?.copyWith(
                           letterSpacing: 1.1,
                           fontWeight: FontWeight.bold,
@@ -943,12 +996,7 @@ class _MatchScreenState extends State<MatchScreen> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        _getSummary(),
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                      _buildSummary(theme),
                     ],
                   ),
                 ),
@@ -1001,7 +1049,7 @@ class _MatchScreenState extends State<MatchScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'ТЕКУЩ РЕЗУЛТАТ',
+              'РЕЗУЛТАТ В IMP',
               style: theme.textTheme.labelSmall?.copyWith(
                 letterSpacing: 1.1,
                 fontWeight: FontWeight.bold,
@@ -1009,12 +1057,7 @@ class _MatchScreenState extends State<MatchScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              _getSummary(),
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+            _buildSummary(theme),
             const Spacer(),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(

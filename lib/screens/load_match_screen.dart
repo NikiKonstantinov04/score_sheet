@@ -80,6 +80,13 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
     );
   }
 
+  Future<void> _renameMatch(SavedMatchInfo info) async {
+    final name = await askMatchName(context, info.name);
+    if (name == null) return;
+    await StorageService.renameMatch(info.id, name);
+    await _loadMatches();
+  }
+
   Future<void> _deleteMatch(SavedMatchInfo info) async {
     // Потвърждение
     final confirmed = await showDialog<bool>(
@@ -159,7 +166,12 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
                           color: theme.colorScheme.onErrorContainer,
                         ),
                       ),
-                      onDismissed: (_) => _deleteMatch(info),
+                      // Списъкът се презарежда след изтриване; при „Отказ“
+                      // редът си остава.
+                      confirmDismiss: (_) async {
+                        await _deleteMatch(info);
+                        return false;
+                      },
                       child: Card(
                         margin: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -190,9 +202,21 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
                                       '${info.savedAt.day}.${info.savedAt.month}.${info.savedAt.year} '
                                       '${info.savedAt.hour}:${info.savedAt.minute.toString().padLeft(2, '0')}',
                           ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _deleteMatch(info),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isCorrupt)
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined),
+                                  tooltip: 'Преименувай',
+                                  onPressed: () => _renameMatch(info),
+                                ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                tooltip: 'Изтрий мача',
+                                onPressed: () => _deleteMatch(info),
+                              ),
+                            ],
                           ),
                           onTap: () => _openMatch(info),
                         ),

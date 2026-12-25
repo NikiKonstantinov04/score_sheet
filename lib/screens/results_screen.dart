@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../scoring/kare.dart';
+import '../widgets/game_colors.dart';
+import '../widgets/score_side.dart';
 
 class ResultsScreen extends StatelessWidget {
   final MatchMode mode;
@@ -46,8 +48,11 @@ class ResultsScreen extends StatelessWidget {
   }
 
   /// Връща буквата на декларанта (N/E/S/W).
-  String _getDeclarerLetter(Direction declarer) {
+  /// При четири паса няма декларант.
+  String _getDeclarerLetter(Direction? declarer) {
     switch (declarer) {
+      case null:
+        return '–';
       case Direction.north:
         return 'N';
       case Direction.east:
@@ -59,11 +64,29 @@ class ResultsScreen extends StatelessWidget {
     }
   }
 
+  /// Договорът като текст за експорта: 4♠ X, или „Пас“ при четири паса.
+  String _contractText(Contract? contract) {
+    if (contract == null) return 'Пас';
+    return '${contract.level}${contract.suit.symbol}'
+        '${contract.doubled ? " X" : ""}'
+        '${contract.redoubled ? " XX" : ""}';
+  }
+
+  /// Зоната накратко, за да не разширява таблицата.
+  String _zoneText(Zones zone) => switch (zone) {
+    Zones.ns => 'NS',
+    Zones.ew => 'EW',
+    Zones.none || Zones.all => zone.bgName,
+  };
+
   /// Показва SnackBar.
   void _showSnack(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
+
+  /// Число със знак: +4, -4, 0.
+  static String _signed(int value) => value > 0 ? '+$value' : '$value';
 
   /// Експортира резултатите като текст в клипборда.
   Future<void> _exportResults(BuildContext context) async {
@@ -105,10 +128,7 @@ class ResultsScreen extends StatelessWidget {
           game.board.number,
           perspectiveNS: true,
         );
-        final contractStr =
-            '${game.contract.level}${game.contract.suit.symbol}'
-            '${game.contract.doubled ? " X" : ""}'
-            '${game.contract.redoubled ? " XX" : ""}';
+        final contractStr = _contractText(game.contract);
 
         buffer.writeln(
           '${game.board.number} | $contractStr | ${_getDeclarerLetter(game.declarer)} '
@@ -118,7 +138,9 @@ class ResultsScreen extends StatelessWidget {
 
       final impsNS = scoring.getTotalImps(perspectiveNS: true);
       buffer.writeln('-' * 60);
-      buffer.writeln('Общо IMP – NS: +$impsNS  |  EW: ${-impsNS}');
+      buffer.writeln(
+        'Общо IMP – NS: ${_signed(impsNS)}  |  EW: ${_signed(-impsNS)}',
+      );
     } else {
       if (table1 == null || table2 == null) {
         _showSnack(context, 'Няма данни за експорт');
@@ -141,17 +163,9 @@ class ResultsScreen extends StatelessWidget {
         final game1 = table1!.getGameByBoardNumber(boardNumber);
         final game2 = table2!.getGameByBoardNumber(boardNumber);
 
-        final c1 = game1 != null
-            ? '${game1.contract.level}${game1.contract.suit.symbol}'
-                  '${game1.contract.doubled ? " X" : ""}'
-                  '${game1.contract.redoubled ? " XX" : ""}'
-            : '--';
+        final c1 = game1 != null ? _contractText(game1.contract) : '--';
         final d1 = game1 != null ? _getDeclarerLetter(game1.declarer) : '--';
-        final c2 = game2 != null
-            ? '${game2.contract.level}${game2.contract.suit.symbol}'
-                  '${game2.contract.doubled ? " X" : ""}'
-                  '${game2.contract.redoubled ? " XX" : ""}'
-            : '--';
+        final c2 = game2 != null ? _contractText(game2.contract) : '--';
         final d2 = game2 != null ? _getDeclarerLetter(game2.declarer) : '--';
 
         int impA = 0;
@@ -168,7 +182,9 @@ class ResultsScreen extends StatelessWidget {
 
       final teamA = teamMatch.getTotalImpsForTeamA();
       buffer.writeln('-' * 60);
-      buffer.writeln('Общо IMP – Отбор A: +$teamA  |  Отбор B: ${-teamA}');
+      buffer.writeln(
+        'Общо IMP – Отбор A: ${_signed(teamA)}  |  Отбор B: ${_signed(-teamA)}',
+      );
     }
 
     await Clipboard.setData(ClipboardData(text: buffer.toString()));
@@ -246,6 +262,12 @@ class ResultsScreen extends StatelessWidget {
                         DataColumn(
                           label: Text(
                             'Борд',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Зона',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                         ),
@@ -342,6 +364,7 @@ class ResultsScreen extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            DataCell(Text(_zoneText(game.board.zone))),
                             DataCell(
                               _buildFormattedContract(context, game.contract),
                             ),
@@ -450,6 +473,12 @@ class ResultsScreen extends StatelessWidget {
                         ),
                         DataColumn(
                           label: Text(
+                            'Зона',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
                             'Маса 1',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
@@ -521,6 +550,9 @@ class ResultsScreen extends StatelessWidget {
                               ),
                             ),
                             DataCell(
+                              Text(_zoneText(Board.auto(boardNumber).zone)),
+                            ),
+                            DataCell(
                               game1 != null
                                   ? _buildFormattedContract(
                                       context,
@@ -589,8 +621,6 @@ class ResultsScreen extends StatelessWidget {
     required int rightValue,
   }) {
     final theme = Theme.of(context);
-    final isLeftWinner = leftValue > rightValue;
-    final isRightWinner = rightValue > leftValue;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -614,12 +644,7 @@ class ResultsScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Expanded(
-                child: _buildScoreboardSide(
-                  context,
-                  label: leftLabel,
-                  value: leftValue,
-                  isWinner: isLeftWinner,
-                ),
+                child: ScoreSide(label: leftLabel, value: leftValue),
               ),
               Container(
                 width: 1,
@@ -627,12 +652,7 @@ class ResultsScreen extends StatelessWidget {
                 color: theme.colorScheme.outlineVariant,
               ),
               Expanded(
-                child: _buildScoreboardSide(
-                  context,
-                  label: rightLabel,
-                  value: rightValue,
-                  isWinner: isRightWinner,
-                ),
+                child: ScoreSide(label: rightLabel, value: rightValue),
               ),
             ],
           ),
@@ -641,72 +661,12 @@ class ResultsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildScoreboardSide(
-    BuildContext context, {
-    required String label,
-    required int value,
-    required bool isWinner,
-  }) {
-    final theme = Theme.of(context);
-    final formattedValue = value > 0 ? '+$value' : '$value';
-
-    final bool isDark = theme.brightness == Brightness.dark;
-    final Color positiveColor = isDark
-        ? Colors.green.shade400
-        : Colors.green.shade700;
-    final Color negativeColor = isDark
-        ? Colors.red.shade400
-        : Colors.red.shade700;
-
-    return Column(
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            fontWeight: isWinner ? FontWeight.bold : FontWeight.normal,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          formattedValue,
-          style: theme.textTheme.headlineLarge?.copyWith(
-            fontWeight: FontWeight.w900,
-            color: value > 0
-                ? positiveColor
-                : value < 0
-                ? negativeColor
-                : theme.colorScheme.onSurface,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFormattedContract(BuildContext context, Contract contract) {
-    final brightness = Theme.of(context).brightness;
-    Color suitColor;
-
-    switch (contract.suit) {
-      case Suit.club:
-        suitColor = brightness == Brightness.dark
-            ? Colors.grey.shade400
-            : Colors.grey.shade800;
-        break;
-      case Suit.diamond:
-        suitColor = brightness == Brightness.dark
-            ? Colors.orange.shade400
-            : Colors.orange.shade800;
-        break;
-      case Suit.heart:
-        suitColor = brightness == Brightness.dark
-            ? Colors.red.shade400
-            : Colors.red.shade700;
-        break;
-      case Suit.spade:
-      case Suit.noTrump:
-        suitColor = brightness == Brightness.dark ? Colors.white : Colors.black;
-        break;
+  Widget _buildFormattedContract(BuildContext context, Contract? contract) {
+    if (contract == null) {
+      return const Text(
+        'Пас',
+        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+      );
     }
 
     return RichText(
@@ -724,7 +684,7 @@ class ResultsScreen extends StatelessWidget {
             text: contract.suit.symbol,
             style: TextStyle(
               fontWeight: FontWeight.bold,
-              color: suitColor,
+              color: suitColor(context, contract.suit),
               fontSize: 16,
             ),
           ),
@@ -733,9 +693,7 @@ class ResultsScreen extends StatelessWidget {
               text: ' X',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
-                color: brightness == Brightness.dark
-                    ? Colors.red.shade400
-                    : Colors.red.shade700,
+                color: negativeColor(context),
               ),
             ),
           if (contract.redoubled)
@@ -743,9 +701,7 @@ class ResultsScreen extends StatelessWidget {
               text: ' XX',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
-                color: brightness == Brightness.dark
-                    ? Colors.blue.shade400
-                    : Colors.blue.shade700,
+                color: redoubleColor(context),
               ),
             ),
         ],
@@ -754,59 +710,31 @@ class ResultsScreen extends StatelessWidget {
   }
 
   Widget _buildScoreText(BuildContext context, int score) {
-    final theme = Theme.of(context);
-    final bool isDark = theme.brightness == Brightness.dark;
-    final Color positiveColor = isDark
-        ? Colors.green.shade400
-        : Colors.green.shade700;
-    final Color negativeColor = isDark
-        ? Colors.red.shade400
-        : Colors.red.shade700;
-
     return Text(
-      score > 0 ? '+$score' : '$score',
+      _signed(score),
       style: TextStyle(
         fontWeight: FontWeight.bold,
-        color: score > 0
-            ? positiveColor
-            : score < 0
-            ? negativeColor
-            : theme.colorScheme.onSurface,
+        color:
+            signColor(context, score) ??
+            Theme.of(context).colorScheme.onSurface,
       ),
     );
   }
 
   Widget _buildImpBadge(BuildContext context, int imp) {
-    final theme = Theme.of(context);
-    final bool isDark = theme.brightness == Brightness.dark;
-    final Color positiveColor = isDark
-        ? Colors.green.shade400
-        : Colors.green.shade700;
-    final Color negativeColor = isDark
-        ? Colors.red.shade400
-        : Colors.red.shade700;
-
-    final Color bgColor = imp > 0
-        ? positiveColor.withValues(alpha: 0.15)
-        : imp < 0
-        ? negativeColor.withValues(alpha: 0.15)
-        : Colors.transparent;
+    final color = signColor(context, imp);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: bgColor,
+        color: color?.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        imp > 0 ? '+$imp' : '$imp',
+        _signed(imp),
         style: TextStyle(
           fontWeight: FontWeight.bold,
-          color: imp > 0
-              ? positiveColor
-              : imp < 0
-              ? negativeColor
-              : theme.colorScheme.onSurfaceVariant,
+          color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );

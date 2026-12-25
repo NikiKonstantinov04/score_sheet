@@ -107,6 +107,16 @@ class StorageService {
     return map['matchData'] as Map<String, dynamic>;
   }
 
+  /// Сменя името на запазен мач; датата и данните остават същите.
+  static Future<void> renameMatch(String id, String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_matchPrefix$id';
+    final jsonString = prefs.getString(key);
+    if (jsonString == null) return;
+    final map = jsonDecode(jsonString) as Map<String, dynamic>;
+    await prefs.setString(key, jsonEncode({...map, 'name': name}));
+  }
+
   /// Изтрива мач по id.
   static Future<void> deleteMatch(String id) async {
     final prefs = await SharedPreferences.getInstance();

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import '../widgets/discard_guard.dart';
+import '../widgets/game_colors.dart';
+import '../widgets/keys.dart';
 
 class BiddingInputScreen extends StatefulWidget {
   final Board board;
@@ -33,6 +37,8 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
     super.initState();
     _bids = List.from(widget.initialBidding);
   }
+
+  static String _text(List<Bid> bids) => bids.map((b) => b.display).join(' ');
 
   // ==================== ИНДЕКСИ ====================
 
@@ -214,31 +220,35 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
     });
   }
 
-  Color _suitColor(BuildContext context, Suit suit) {
-    final brightness = Theme.of(context).brightness;
-    switch (suit) {
-      case Suit.club:
-        return brightness == Brightness.dark
-            ? Colors.grey.shade400
-            : Colors.grey.shade700;
-      case Suit.diamond:
-        return Colors.orange.shade700;
-      case Suit.heart:
-        return Colors.red.shade700;
-      case Suit.spade:
-      case Suit.noTrump:
-        return brightness == Brightness.dark ? Colors.white : Colors.black;
-    }
-  }
-
   Color _bidColor(Bid bid) {
     final theme = Theme.of(context);
     if (bid.isBid && bid.suit != null) {
-      return _suitColor(context, bid.suit!);
+      return suitColor(context, bid.suit!);
     }
-    if (bid.isDouble) return Colors.red.shade600;
-    if (bid.isRedouble) return Colors.blue.shade600;
+    if (bid.isDouble) return negativeColor(context);
+    if (bid.isRedouble) return redoubleColor(context);
     return theme.colorScheme.onSurfaceVariant;
+  }
+
+  /// Незавършен търг не може да се запише (празен = изчистване).
+  VoidCallback? get _onSave => _bids.isEmpty || _isAuctionFinished
+      ? () => Navigator.of(context).pop(_bids)
+      : null;
+
+  /// Клавиши за Windows: 1–7 за нивото, Enter за запис.
+  KeyEventResult _onKey(FocusNode page, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final level = int.tryParse(event.character ?? '');
+    if (level != null && level >= 1 && level <= 7 && _isLevelEnabled(level)) {
+      setState(() => _selectedLevel = level);
+      return KeyEventResult.handled;
+    }
+    // Ако с Tab е избран бутон, Enter натиска него.
+    if (isEnter(event) && page.hasPrimaryFocus) {
+      _onSave?.call();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   // ==================== BUILD ====================
@@ -247,43 +257,47 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Анонси'), centerTitle: true),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: Center(
-            // В широк прозорец на Windows таблицата не се разтяга.
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 700),
-              child: _buildAuctionCard(theme),
+    return FocusScope(
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Анонси'), centerTitle: true),
+        body: DiscardGuard(
+          dirty: _text(_bids) != _text(widget.initialBidding),
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              child: Center(
+                // В широк прозорец на Windows таблицата не се разтяга.
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 700),
+                  child: _buildAuctionCard(theme),
+                ),
+              ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              textStyle: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
+              onPressed: _onSave,
+              icon: const Icon(Icons.check),
+              label: Text(
+                _onSave != null
+                    ? 'ЗАПАЗИ АНОНСИТЕ'
+                    : 'ЗАВЪРШЕТЕ ТЪРГА (3 ПАСА)',
               ),
-            ),
-            // Незавършен търг не може да се запише (празен = изчистване).
-            onPressed: _bids.isEmpty || _isAuctionFinished
-                ? () => Navigator.of(context).pop(_bids)
-                : null,
-            icon: const Icon(Icons.check),
-            label: Text(
-              _bids.isEmpty || _isAuctionFinished
-                  ? 'ЗАПАЗИ АНОНСИТЕ'
-                  : 'ЗАВЪРШЕТЕ ТЪРГА (3 ПАСА)',
             ),
           ),
         ),
@@ -438,7 +452,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: Suit.values.map((suit) {
-                    final suitColor = _suitColor(context, suit);
+                    final color = suitColor(context, suit);
                     final suitEnabled =
                         enabled &&
                         _selectedLevel != null &&
@@ -449,7 +463,7 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                         label: Text(
                           suit.symbol,
                           style: TextStyle(
-                            color: suitColor,
+                            color: color,
                             fontSize: 22,
                             fontWeight: FontWeight.bold,
                           ),
@@ -464,9 +478,9 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                             .colorScheme
                             .surfaceContainerHighest
                             .withValues(alpha: 0.5),
-                        selectedColor: suitColor.withValues(alpha: 0.15),
+                        selectedColor: color.withValues(alpha: 0.15),
                         side: BorderSide(
-                          color: suitEnabled ? suitColor : Colors.transparent,
+                          color: suitEnabled ? color : Colors.transparent,
                         ),
                       ),
                     );
@@ -492,14 +506,14 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                       side: BorderSide(
                         color: _isAuctionFinished
                             ? theme.dividerColor
-                            : Colors.green.shade600,
+                            : positiveColor(context),
                       ),
                       labelStyle: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
                         color: _isAuctionFinished
                             ? theme.disabledColor
-                            : Colors.green.shade700,
+                            : positiveColor(context),
                       ),
                     ),
                     FilterChip(
@@ -512,14 +526,14 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                       selectedColor: Colors.red.withValues(alpha: 0.15),
                       side: BorderSide(
                         color: _canDouble
-                            ? Colors.red.shade600
+                            ? negativeColor(context)
                             : theme.dividerColor,
                       ),
                       labelStyle: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
                         color: _canDouble
-                            ? Colors.red.shade700
+                            ? negativeColor(context)
                             : theme.disabledColor,
                       ),
                     ),
@@ -533,14 +547,14 @@ class _BiddingInputScreenState extends State<BiddingInputScreen> {
                       selectedColor: Colors.blue.withValues(alpha: 0.15),
                       side: BorderSide(
                         color: _canRedouble
-                            ? Colors.blue.shade600
+                            ? redoubleColor(context)
                             : theme.dividerColor,
                       ),
                       labelStyle: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
                         color: _canRedouble
-                            ? Colors.blue.shade700
+                            ? redoubleColor(context)
                             : theme.disabledColor,
                       ),
                     ),

@@ -1,0 +1,188 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:score_sheet/models/models.dart';
+import 'package:score_sheet/screens/game_input_screen.dart';
+import 'package:score_sheet/screens/results_screen.dart';
+import 'package:score_sheet/scoring/scoring.dart';
+
+void main() {
+  /// Отваря формата и връща функция, която дава записаната игра.
+  Future<Game? Function()> open(
+    WidgetTester tester, {
+    bool kare = true,
+    Game? existing,
+    Size size = const Size(1366, 768),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    Game? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              saved = await Navigator.of(context).push<Game>(
+                MaterialPageRoute(
+                  builder: (_) => GameInputScreen(
+                    showHcpField: kare,
+                    existingGame: existing,
+                  ),
+                ),
+              );
+            },
+            child: const Text('отвори'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('отвори'));
+    await tester.pumpAndSettle();
+    return () => saved;
+  }
+
+  Future<void> tapText(WidgetTester tester, String text) async {
+    await tester.ensureVisible(find.text(text).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(text).last);
+    await tester.pumpAndSettle();
+  }
+
+  Finder level(int n) => find.widgetWithText(ChoiceChip, '$n');
+
+  testWidgets('HCP е задължително и се пише директно', (tester) async {
+    final saved = await open(tester);
+    await tapText(tester, '♠');
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(find.text('Моля, въведете HCP на NS (0–40)'), findsOneWidget);
+    expect(saved(), isNull);
+
+    // Над 40 не се приема.
+    await tester.enterText(find.byType(TextField), '45');
+    await tester.pumpAndSettle();
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved(), isNull);
+
+    await tester.enterText(find.byType(TextField), '34');
+    await tester.pumpAndSettle();
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.hcp, 34);
+  });
+
+  testWidgets('Отборно: не иска HCP', (tester) async {
+    final saved = await open(tester, kare: false);
+    await tapText(tester, '♠');
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.hcp, isNull);
+  });
+
+  testWidgets('Взятките следват договора, докато не са пипани', (tester) async {
+    final saved = await open(tester, kare: false);
+    await tapText(tester, '♠');
+    await tester.tap(level(4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10 взятки'), findsOneWidget);
+    await tester.tap(level(2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('8 взятки'), findsOneWidget);
+
+    // Ръчно 9 взятки – смяната на нивото вече не ги пипа.
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    await tester.tap(level(4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('9 взятки'), findsOneWidget);
+
+    // „Върни на =“ пак ги връзва за договора.
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    await tester.tap(level(3));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.tricksWon, 9);
+  });
+
+  testWidgets('Редакция: записаните взятки не се променят', (tester) async {
+    final saved = await open(
+      tester,
+      kare: false,
+      existing: Game(
+        board: Board.auto(1),
+        contract: Contract(level: 4, suit: Suit.spade),
+        declarer: Direction.south,
+        tricksWon: 10,
+      ),
+    );
+    await tester.tap(level(2));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.tricksWon, 10);
+  });
+
+  testWidgets('Всички пас: записва се и се връща към договор', (tester) async {
+    final saved = await open(tester);
+    await tapText(tester, 'Всички пас');
+    await tester.enterText(find.byType(TextField), '24');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('-5 IMP'), findsOneWidget);
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.isPassedOut, isTrue);
+    expect(saved()!.hcp, 24);
+
+    // Отваряне за редакция и избор на цвят прави отново договор.
+    final again = await open(tester, existing: saved());
+    await tapText(tester, '♠');
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(again()!.isPassedOut, isFalse);
+    expect(again()!.tricksWon, 7);
+  });
+
+  testWidgets('Четири паса в анонсите правят „Всички пас“', (tester) async {
+    final saved = await open(tester, kare: false);
+    await tapText(tester, 'Анонси');
+    for (var i = 0; i < 4; i++) {
+      await tapText(tester, 'Pass');
+    }
+    await tapText(tester, 'ЗАПАЗИ АНОНСИТЕ');
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.isPassedOut, isTrue);
+    expect(saved()!.bidding.length, 4);
+  });
+
+  testWidgets('Формата се побира на телефон', (tester) async {
+    await open(tester, size: const Size(360, 740));
+    await tester.scrollUntilVisible(
+      find.text('HCP в NS'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Резултатите показват „Пас“ в двата режима', (tester) async {
+    Match passed(int? hcp) =>
+        Match()..addGame(Game.passedOut(board: Board.auto(1), hcp: hcp));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultsScreen(
+          mode: MatchMode.singleTable,
+          singleMatch: passed(20),
+        ),
+      ),
+    );
+    expect(find.text('Пас'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultsScreen(
+          mode: MatchMode.teamMatch,
+          table1: passed(null),
+          table2: passed(null),
+        ),
+      ),
+    );
+    expect(find.text('Пас'), findsNWidgets(2));
+  });
+}

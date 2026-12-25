@@ -462,6 +462,74 @@ void main() {
     }
   });
 
+  group('Четири паса', () {
+    Match only(Game g) => Match()..addGame(g);
+
+    test('0 точки, без договор и декларант', () {
+      final g = Game.passedOut(board: Board.auto(1));
+      expect(g.isPassedOut, isTrue);
+      expect(g.score, 0);
+      expect(only(g).totalNSScore, 0);
+    });
+
+    test('каре: задължението се брои и в двете посоки, и в зона', () {
+      int imps(int board, int hcp) => MatchScoring.single(
+        only(Game.passedOut(board: Board.auto(board), hcp: hcp)),
+      ).getTotalImps(perspectiveNS: true);
+
+      expect(imps(1, 20), 0);
+      expect(imps(1, 21), -2); // NS дължат 50
+      expect(imps(1, 19), 2); // EW дължат 50
+      expect(imps(1, 24), -5); // извън зона: 200
+      expect(imps(2, 24), -7); // NS в зона: 290
+    });
+
+    test('отборно: сравнява се с другата маса', () {
+      final played = Game(
+        board: Board.auto(1),
+        contract: Contract(level: 4, suit: Suit.spade),
+        declarer: Direction.south,
+        tricksWon: 10,
+      );
+      final passed = Game.passedOut(board: Board.auto(1));
+      int teamA(Game a, Game b) =>
+          TeamMatch(table1: only(a), table2: only(b)).getTotalImpsForTeamA();
+
+      expect(teamA(played, passed), 9); // 420 – 0
+      expect(teamA(passed, played), -9);
+      expect(teamA(passed, passed), 0);
+    });
+
+    test('запис, четене и QR', () {
+      final g = Game.passedOut(
+        board: Board.auto(5),
+        hcp: 22,
+        bidding: List.filled(4, const Bid.pass()),
+      );
+      final back = Game.fromJson(g.toJson());
+      expect(back.isPassedOut, isTrue);
+      expect(back.board.number, 5);
+      expect(back.hcp, 22);
+      expect(back.bidding.length, 4);
+
+      final qr = QrPayload.fromJsonString(
+        QrPayload(tableNumber: 1, match: only(g)).toJsonString(),
+      )!;
+      expect(qr.match.games.single.isPassedOut, isTrue);
+    });
+
+    test('стар запис без passedOut се чете', () {
+      final g = Game.fromJson({
+        'boardNumber': 1,
+        'contract': {'level': 3, 'suit': 'noTrump'},
+        'declarer': 'north',
+        'tricksWon': 9,
+      });
+      expect(g.isPassedOut, isFalse);
+      expect(g.score, 400);
+    });
+  });
+
   group('analyzeBidding', () {
     const h1 = Bid.bid(1, Suit.heart);
     const h2 = Bid.bid(2, Suit.heart);

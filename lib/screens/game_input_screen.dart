@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../scoring/kare.dart';
 import '../scoring/scoring.dart';
+import '../widgets/discard_guard.dart';
+import '../widgets/game_colors.dart';
+import '../widgets/keys.dart';
 import 'bidding_input_screen.dart';
 
 /// Формуляр за въвеждане на нова игра.
@@ -11,11 +15,20 @@ class GameInputScreen extends StatefulWidget {
   final bool showHcpField;
   final Game? existingGame;
 
+  /// Новата игра предлага първия свободен борд от този номер нататък.
+  final int firstBoard;
+
+  /// Извиква се преди затваряне със „Запази и следващ борд“.
+  /// Без него бутонът не се показва.
+  final VoidCallback? onNext;
+
   const GameInputScreen({
     super.key,
     this.usedBoardNumbers = const [],
     this.showHcpField = false,
     this.existingGame,
+    this.firstBoard = 1,
+    this.onNext,
   });
 
   @override
@@ -30,10 +43,16 @@ class _GameInputScreenState extends State<GameInputScreen> {
   Direction _declarer = Direction.north;
   bool _doubled = false;
   bool _redoubled = false;
+  bool _passedOut = false; // четири паса – без договор
   List<Bid> _bidding = [];
 
   int _tricks = 7;
-  int _hcp = 0;
+  // true, след като взятките са въведени ръчно – тогава не следват договора.
+  bool _tricksEdited = false;
+
+  int? _hcp; // null = още не е въведено (или е невалидно)
+  final _hcpController = TextEditingController();
+  final _hcpFocus = FocusNode();
 
   @override
   void initState() {
@@ -41,40 +60,130 @@ class _GameInputScreenState extends State<GameInputScreen> {
     if (widget.existingGame != null) {
       final game = widget.existingGame!;
       _currentBoard = game.board;
-      _level = game.contract.level;
-      _suit = game.contract.suit;
-      _doubled = game.contract.doubled;
-      _redoubled = game.contract.redoubled;
-      _declarer = game.declarer;
-      _tricks = game.tricksWon;
-      _hcp = widget.showHcpField ? (game.hcp ?? 20) : 0;
+      final contract = game.contract;
+      if (contract == null) {
+        _passedOut = true;
+      } else {
+        _level = contract.level;
+        _suit = contract.suit;
+        _doubled = contract.doubled;
+        _redoubled = contract.redoubled;
+        _declarer = game.declarer!;
+        _tricks = game.tricksWon;
+        // Записаните взятки са факт – смяна на договора не ги променя.
+        _tricksEdited = true;
+      }
+      _hcp = game.hcp;
+      _hcpController.text = _hcp?.toString() ?? '';
       _bidding = List.from(game.bidding);
     } else {
-      int nextBoardNumber = 1;
+      int nextBoardNumber = widget.firstBoard;
       while (widget.usedBoardNumbers.contains(nextBoardNumber)) {
         nextBoardNumber++;
       }
       _currentBoard = Board.auto(nextBoardNumber);
       _tricks = 6 + _level;
-      _hcp = widget.showHcpField ? 20 : 0;
+    }
+    _initial = _snapshot;
+  }
+
+  late final String _initial;
+
+  /// Всичко въведено – за да се познае дали има незаписани промени.
+  String get _snapshot => [
+    _currentBoard.number,
+    _level,
+    _suit,
+    _doubled,
+    _redoubled,
+    _passedOut,
+    _declarer,
+    _tricks,
+    _hcpController.text,
+    ..._bidding.map((b) => b.display),
+  ].join('|');
+
+  @override
+  void dispose() {
+    _hcpController.dispose();
+    _hcpFocus.dispose();
+    super.dispose();
+  }
+
+  /// Взятките следват договора („=“), докато не са въведени ръчно.
+  void _syncTricks() {
+    if (!_tricksEdited) _tricks = 6 + _level;
+  }
+
+  void _changeTricks(int delta) {
+    setState(() {
+      _tricks += delta;
+      _tricksEdited = true;
+    });
+  }
+
+  /// Бутоните +/−; от празно поле започват от средата (20).
+  void _changeHcp(int delta) {
+    final value = _hcp == null ? 20 : _hcp! + delta;
+    _hcpController.text = '$value';
+    setState(() => _hcp = value);
+  }
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Включва/изключва „Всички пас“. Анонси, които противоречат, се изчистват.
+  void _setPassedOut(bool value) {
+    if (_passedOut == value) return;
+    final clearBidding =
+        _bidding.isNotEmpty && _bidding.every((b) => b.isPass) != value;
+    setState(() {
+      _passedOut = value;
+      if (value) {
+        _suit = null;
+        _doubled = false;
+        _redoubled = false;
+        _tricksEdited = false;
+      }
+      _syncTricks();
+      if (clearBidding) _bidding = [];
+    });
+    if (clearBidding) {
+      _showMessage('Анонсите са изчистени (не отговарят на договора)');
     }
   }
 
-  Color _suitColor(BuildContext context, Suit suit) {
-    final brightness = Theme.of(context).brightness;
-    switch (suit) {
-      case Suit.club:
-        return brightness == Brightness.dark
-            ? Colors.grey.shade400
-            : Colors.grey.shade700;
-      case Suit.diamond:
-        return Colors.orange.shade700;
-      case Suit.heart:
-        return Colors.red.shade700;
-      case Suit.spade:
-      case Suit.noTrump:
-        return brightness == Brightness.dark ? Colors.white : Colors.black;
+  void _setLevel(int level) {
+    setState(() {
+      _level = level;
+      _syncTricks();
+    });
+    _setPassedOut(false);
+  }
+
+  void _save({bool next = false}) {
+    final game = _createGame();
+    if (game == null) return;
+    if (next) widget.onNext!();
+    Navigator.of(context).pop(game);
+  }
+
+  /// Клавиши за Windows: 1–7 за нивото, Enter за запис.
+  KeyEventResult _onKey(FocusNode page, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final level = int.tryParse(event.character ?? '');
+    // Докато се пише HCP, цифрите са за полето.
+    if (level != null && level >= 1 && level <= 7 && !_hcpFocus.hasFocus) {
+      _setLevel(level);
+      return KeyEventResult.handled;
     }
+    // Ако с Tab е избран бутон, Enter натиска него.
+    if (isEnter(event) && (page.hasPrimaryFocus || _hcpFocus.hasFocus)) {
+      _save();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   bool _isSideVulnerable(String side) {
@@ -99,15 +208,19 @@ class _GameInputScreenState extends State<GameInputScreen> {
   }
 
   String get _previewText {
-    if (_suit == null) return 'Изберете цвят';
+    if (_suit == null && !_passedOut) return 'Изберете цвят';
     final sb = StringBuffer();
-    sb.write('$_level${_suit!.symbol}');
-    if (_doubled) sb.write(' X');
-    if (_redoubled) sb.write(' XX');
-    sb.write(' от ${_declarer.bgName}');
-    sb.write(', $_tricks взятки');
+    if (_passedOut) {
+      sb.write('Всички пас');
+    } else {
+      sb.write('$_level${_suit!.symbol}');
+      if (_doubled) sb.write(' X');
+      if (_redoubled) sb.write(' XX');
+      sb.write(' от ${_declarer.bgName}');
+      sb.write(', $_tricks взятки');
+    }
     if (widget.showHcpField) {
-      sb.write(' • HCP: $_hcp');
+      sb.write(' • HCP: ${_hcp ?? '?'}');
     }
     return sb.toString();
   }
@@ -123,35 +236,43 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   Color? _differenceColor() {
     if (_suit == null) return null;
-    final required = 6 + _level;
-    final diff = _tricks - required;
-    if (diff < 0) return Colors.red.shade700;
-    if (diff > 0) return Colors.green.shade700;
-    return null;
+    return signColor(context, _tricks - 6 - _level);
   }
 
+  /// Проверява въведеното и връща играта за запис (null, ако нещо липсва).
   Game? _createGame() {
-    if (_suit == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Моля, изберете цвят')));
+    final game = _currentGame;
+    if (game == null) {
+      _showMessage('Моля, изберете цвят');
       return null;
     }
+    if (widget.showHcpField && _hcp == null) {
+      _showMessage('Моля, въведете HCP на NS (0–40)');
+      _hcpFocus.requestFocus();
+      return null;
+    }
+    return game;
+  }
 
-    final board = Board.auto(_currentBoard.number);
-    final contract = Contract(
-      level: _level,
-      suit: _suit!,
-      doubled: _doubled,
-      redoubled: _redoubled,
-    );
-
+  /// Играта според въведеното дотук; null, ако още няма договор.
+  Game? get _currentGame {
+    final hcp = widget.showHcpField ? _hcp : null;
+    if (_passedOut) {
+      return Game.passedOut(board: _currentBoard, hcp: hcp, bidding: _bidding);
+    }
+    if (_suit == null) return null;
     return Game(
-      board: board,
-      contract: contract,
+      board: _currentBoard,
+      contract: Contract(
+        level: _level,
+        suit: _suit!,
+        doubled: _doubled,
+        redoubled: _redoubled,
+      ),
       declarer: _declarer,
       tricksWon: _tricks,
       bidding: _bidding,
-      hcp: widget.showHcpField ? _hcp : null,
+      hcp: hcp,
     );
   }
 
@@ -164,20 +285,17 @@ class _GameInputScreenState extends State<GameInputScreen> {
       ),
     );
     if (result != null) {
+      if (!mounted) return;
       final analysis = analyzeBidding(result, _currentBoard.dealer);
+      final allPass = result.length == 4 && result.every((b) => b.isPass);
       // Незавършен търг не се записва – иначе анонсите и договорът се разминават.
-      if (result.isNotEmpty && analysis.contract == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                result.every((b) => b.isPass)
-                    ? 'Всички пас – няма договор, анонсите не са записани'
-                    : 'Търгът не е завършен – анонсите не са записани',
-              ),
-            ),
-          );
-        }
+      if (result.isNotEmpty && analysis.contract == null && !allPass) {
+        _showMessage('Търгът не е завършен – анонсите не са записани');
+        return;
+      }
+      if (allPass) {
+        setState(() => _bidding = result);
+        _setPassedOut(true);
         return;
       }
       setState(() {
@@ -189,8 +307,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
           _suit = analysis.contract!.suit;
           _doubled = analysis.contract!.doubled;
           _redoubled = analysis.contract!.redoubled;
-          // Ако взетките са под минимума – повишаваме ги.
-          if (_tricks < 6 + _level) _tricks = 6 + _level;
+          _passedOut = false;
+          _syncTricks();
         }
         if (analysis.declarer != null) {
           _declarer = analysis.declarer!;
@@ -342,42 +460,72 @@ class _GameInputScreenState extends State<GameInputScreen> {
     final isLandscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.existingGame != null ? 'Редакция на игра' : 'Нова игра',
+    return FocusScope(
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.existingGame != null ? 'Редакция на игра' : 'Нова игра',
+          ),
+          centerTitle: true,
+          toolbarHeight: isLandscape ? 44 : kToolbarHeight,
         ),
-        centerTitle: true,
-        toolbarHeight: isLandscape ? 44 : kToolbarHeight,
-      ),
-      body: SafeArea(
-        child: isLandscape
-            ? _buildLandscapeLayout(theme)
-            : _buildPortraitLayout(theme),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(isLandscape ? 8 : 16),
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              minimumSize: Size.fromHeight(isLandscape ? 44 : 56),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              textStyle: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            onPressed: () {
-              final game = _createGame();
-              if (game != null) Navigator.of(context).pop(game);
-            },
-            child: const Text('ЗАПАЗИ РЕЗУЛТАТА'),
+        body: DiscardGuard(
+          dirty: _snapshot != _initial,
+          child: SafeArea(
+            child: isLandscape
+                ? _buildLandscapeLayout(theme)
+                : _buildPortraitLayout(theme),
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: EdgeInsets.all(isLandscape ? 8 : 16),
+            child: _buildSaveButtons(isLandscape),
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildSaveButtons(bool isLandscape) {
+    final style = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(
+        Size.fromHeight(isLandscape ? 44 : 56),
+      ),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      textStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+    );
+
+    final saveButton = FilledButton(
+      style: style,
+      onPressed: _save,
+      child: const Text('ЗАПАЗИ РЕЗУЛТАТА'),
+    );
+    if (widget.onNext == null) return saveButton;
+
+    final nextButton = OutlinedButton(
+      style: style,
+      onPressed: () => _save(next: true),
+      child: const Text('ЗАПАЗИ И СЛЕДВАЩ БОРД'),
+    );
+    return isLandscape
+        ? Row(
+            children: [
+              Expanded(child: nextButton),
+              const SizedBox(width: 12),
+              Expanded(child: saveButton),
+            ],
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [nextButton, const SizedBox(height: 8), saveButton],
+          );
   }
 
   /// Portrait layout – вертикален списък със секции.
@@ -488,26 +636,18 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   /// Точки за NS, а в каре и задължение и IMP – за проверка преди запис.
   String? get _previewScoreText {
-    if (_suit == null) return null;
-    final game = Game(
-      board: _currentBoard,
-      contract: Contract(
-        level: _level,
-        suit: _suit!,
-        doubled: _doubled,
-        redoubled: _redoubled,
-      ),
-      declarer: _declarer,
-      tricksWon: _tricks,
-    );
+    final game = _currentGame;
+    if (game == null) return null;
     final declarerIsNS =
         _declarer == Direction.north || _declarer == Direction.south;
     final ns = declarerIsNS ? game.score : -game.score;
     String signed(int v) => v >= 0 ? '+$v' : '$v';
     if (!widget.showHcpField) return 'NS ${signed(ns)}';
+    final hcp = _hcp;
+    if (hcp == null) return 'NS ${signed(ns)} • въведете HCP';
     final kare = calculateKare(
       nsScore: ns,
-      nsHcp: _hcp,
+      nsHcp: hcp,
       zone: _currentBoard.zone,
     );
     return 'NS ${signed(ns)} • задълж. ${kare.strongSide} ${kare.commitment}'
@@ -676,7 +816,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
               runSpacing: 8,
               children: List.generate(7, (i) {
                 final level = i + 1;
-                final isSelected = _level == level;
+                final isSelected = !_passedOut && _level == level;
                 return ChoiceChip(
                   label: Text(
                     '$level',
@@ -688,12 +828,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                   selected: isSelected,
                   selectedColor: theme.colorScheme.primary,
                   showCheckmark: false,
-                  onSelected: (selected) {
-                    setState(() {
-                      _level = level;
-                      if (_tricks < 6 + _level) _tricks = 6 + _level;
-                    });
-                  },
+                  onSelected: (_) => _setLevel(level),
                 );
               }),
             ),
@@ -703,12 +838,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
               runSpacing: 8,
               children: Suit.values.map((suit) {
                 final isSelected = _suit == suit;
-                final suitColor = _suitColor(context, suit);
+                final color = suitColor(context, suit);
                 return ChoiceChip(
                   label: Text(
                     suit.symbol,
                     style: TextStyle(
-                      color: suitColor,
+                      color: color,
                       fontSize: 22,
                       fontWeight: isSelected
                           ? FontWeight.bold
@@ -721,12 +856,13 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     setState(() {
                       _suit = selected ? suit : null;
                     });
+                    _setPassedOut(false);
                   },
                   backgroundColor: theme.colorScheme.surfaceContainerHighest
                       .withValues(alpha: 0.5),
-                  selectedColor: suitColor.withValues(alpha: 0.15),
+                  selectedColor: color.withValues(alpha: 0.15),
                   side: BorderSide(
-                    color: isSelected ? suitColor : Colors.transparent,
+                    color: isSelected ? color : Colors.transparent,
                   ),
                 );
               }).toList(),
@@ -749,6 +885,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       _doubled = value;
                       if (_doubled) _redoubled = false;
                     });
+                    _setPassedOut(false);
                   },
                   selectedColor: Colors.red.withValues(alpha: 0.3),
                   checkmarkColor: Colors.red,
@@ -769,11 +906,25 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       _redoubled = value;
                       if (_redoubled) _doubled = false;
                     });
+                    _setPassedOut(false);
                   },
                   selectedColor: Colors.blue.withValues(alpha: 0.3),
                   checkmarkColor: Colors.blue,
                   side: _redoubled
                       ? const BorderSide(color: Colors.blue, width: 2)
+                      : null,
+                ),
+                FilterChip(
+                  label: Text(
+                    'Всички пас',
+                    style: TextStyle(
+                      fontWeight: _passedOut ? FontWeight.bold : null,
+                    ),
+                  ),
+                  selected: _passedOut,
+                  onSelected: _setPassedOut,
+                  side: _passedOut
+                      ? BorderSide(color: theme.colorScheme.primary, width: 2)
                       : null,
                 ),
               ],
@@ -814,11 +965,14 @@ class _GameInputScreenState extends State<GameInputScreen> {
                   ButtonSegment(value: Direction.west, label: Text('W')),
                 ],
                 selected: {_declarer},
-                onSelectionChanged: (newSelection) {
-                  setState(() {
-                    _declarer = newSelection.first;
-                  });
-                },
+                // При четири паса няма декларант.
+                onSelectionChanged: _passedOut
+                    ? null
+                    : (newSelection) {
+                        setState(() {
+                          _declarer = newSelection.first;
+                        });
+                      },
               ),
             ),
           ],
@@ -922,13 +1076,19 @@ class _GameInputScreenState extends State<GameInputScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Взети взятки', style: theme.textTheme.bodyLarge),
+                // На тесен телефон надписът минава на нов ред.
+                Expanded(
+                  child: Text('Взети взятки', style: theme.textTheme.bodyLarge),
+                ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (_suit != null && _tricks != 6 + _level)
                       IconButton(
-                        onPressed: () => setState(() => _tricks = 6 + _level),
+                        onPressed: () => setState(() {
+                          _tricksEdited = false;
+                          _syncTricks();
+                        }),
                         icon: Icon(
                           Icons.refresh,
                           color: theme.colorScheme.primary,
@@ -938,8 +1098,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       ),
                     IconButton.filledTonal(
                       icon: const Icon(Icons.remove),
-                      onPressed: _tricks > 0
-                          ? () => setState(() => _tricks--)
+                      onPressed: !_passedOut && _tricks > 0
+                          ? () => _changeTricks(-1)
                           : null,
                     ),
                     SizedBox(
@@ -948,7 +1108,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '$_tricks',
+                            _passedOut ? '–' : '$_tricks',
                             style: theme.textTheme.headlineSmall?.copyWith(
                               fontWeight: FontWeight.bold,
                             ),
@@ -966,8 +1126,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
                     ),
                     IconButton.filledTonal(
                       icon: const Icon(Icons.add),
-                      onPressed: _tricks < 13
-                          ? () => setState(() => _tricks++)
+                      onPressed: !_passedOut && _tricks < 13
+                          ? () => _changeTricks(1)
                           : null,
                     ),
                   ],
@@ -982,31 +1142,65 @@ class _GameInputScreenState extends State<GameInputScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('HCP в NS', style: theme.textTheme.bodyLarge),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('HCP в NS', style: theme.textTheme.bodyLarge),
+                        if (_hcp == null)
+                          Text(
+                            'Въведете 0–40',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton.filledTonal(
                         icon: const Icon(Icons.remove),
-                        onPressed: _hcp > 0
-                            ? () => setState(() => _hcp--)
-                            : null,
+                        onPressed: _hcp == 0 ? null : () => _changeHcp(-1),
                       ),
                       SizedBox(
                         width: 52,
-                        child: Text(
-                          '$_hcp',
+                        child: TextField(
+                          controller: _hcpController,
+                          focusNode: _hcpFocus,
                           textAlign: TextAlign.center,
+                          keyboardType: TextInputType.number,
+                          textInputAction: TextInputAction.done,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          decoration: const InputDecoration(
+                            hintText: '?',
+                            isDense: true,
+                          ),
                           style: theme.textTheme.headlineSmall?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
+                          // Маркира старото число, за да се презапише.
+                          onTap: () => _hcpController.selection = TextSelection(
+                            baseOffset: 0,
+                            extentOffset: _hcpController.text.length,
+                          ),
+                          onChanged: (text) {
+                            final value = int.tryParse(text);
+                            setState(
+                              () => _hcp = value != null && value <= 40
+                                  ? value
+                                  : null,
+                            );
+                          },
                         ),
                       ),
                       IconButton.filledTonal(
                         icon: const Icon(Icons.add),
-                        onPressed: _hcp < 40
-                            ? () => setState(() => _hcp++)
-                            : null,
+                        onPressed: _hcp == 40 ? null : () => _changeHcp(1),
                       ),
                     ],
                   ),
