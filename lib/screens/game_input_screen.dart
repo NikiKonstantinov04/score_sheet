@@ -1179,6 +1179,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
                           decoration: const InputDecoration(
                             hintText: '?',
                             isDense: true,
+                            // Рамката и без това добавя по 4 px; повече реже числото.
+                            contentPadding: EdgeInsets.symmetric(vertical: 8),
                           ),
                           style: theme.textTheme.headlineSmall?.copyWith(
                             fontWeight: FontWeight.bold,
