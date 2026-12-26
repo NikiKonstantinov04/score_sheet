@@ -149,13 +149,15 @@ class _MatchScreenState extends State<MatchScreen> {
       final file = await FilePicker.pickFile();
       if (file == null) return;
       // Истинските файлове са до няколкостотин KB.
-      if ((await file.length() ?? 0) > 10 * 1024 * 1024) {
+      const maxBytes = 2 * 1024 * 1024;
+      final tooBig = (await file.length() ?? 0) > maxBytes;
+      final bytes = tooBig ? null : await file.readAsBytes();
+      // Размерът невинаги е известен предварително.
+      if (bytes == null || bytes.length > maxBytes) {
         _showMessage('Файлът е твърде голям за PBN');
         return;
       }
-      import = parsePbn(
-        utf8.decode(await file.readAsBytes(), allowMalformed: true),
-      );
+      import = parsePbn(utf8.decode(bytes, allowMalformed: true));
     } catch (e) {
       _showMessage('Файлът не може да се прочете: $e');
       return;
@@ -193,7 +195,13 @@ class _MatchScreenState extends State<MatchScreen> {
 
   /// Показва какво има във файла и какво ще се промени.
   Future<bool> _confirmImport(PbnImport import) async {
-    String list(Iterable<int> boards) => (boards.toList()..sort()).join(', ');
+    String list(Iterable<int> boards) {
+      const shown = 60;
+      final sorted = boards.toList()..sort();
+      final more = sorted.length - shown;
+      return '${sorted.take(shown).join(', ')}${more > 0 ? ' и още $more' : ''}';
+    }
+
     final deals = import.deals;
     final replaced = deals.keys.where((n) {
       final known = _knownDeal(n);
@@ -222,7 +230,7 @@ class _MatchScreenState extends State<MatchScreen> {
                 'Записаното HCP не съвпада с картите в бордове '
                     '${list(otherHcp)}. То няма да се промени.',
               if (import.invalid.isNotEmpty)
-                'Пропуснати с непълни карти: ${list(import.invalid)}.',
+                'Пропуснати с непълни карти или грешен номер: ${list(import.invalid)}.',
               if (import.repeated.isNotEmpty)
                 'Срещат се с различни карти, взети са първите: '
                     '${list(import.repeated)}.',
@@ -372,6 +380,10 @@ class _MatchScreenState extends State<MatchScreen> {
       }
       return;
     }
+    _showUndo(message, () => _insertGames(match, removed));
+  }
+
+  void _showUndo(String message, VoidCallback onUndo) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -383,7 +395,7 @@ class _MatchScreenState extends State<MatchScreen> {
           action: SnackBarAction(
             label: 'Върни',
             onPressed: () {
-              if (mounted) _insertGames(match, removed);
+              if (mounted) onUndo();
             },
           ),
         ),
@@ -605,7 +617,13 @@ class _MatchScreenState extends State<MatchScreen> {
     );
 
     if (scannedData == null || !mounted) return;
+    await importQr(scannedData);
+  }
 
+  /// Внася маса от сканиран код. Кодът може да е от всеки, затова първо се
+  /// показва какво има в него, а замяната може да се върне.
+  @visibleForTesting
+  Future<void> importQr(String scannedData) async {
     final payload = QrPayload.decode(scannedData);
     if (payload == null) {
       if (mounted) {
@@ -615,13 +633,22 @@ class _MatchScreenState extends State<MatchScreen> {
       return;
     }
 
+    payload.match.sortGames();
+    final boards = payload.match.games.map((g) => g.board.number);
+    final contents = boards.length == 1
+        ? 'борд ${boards.first}'
+        : '${boards.length} борда, от ${boards.first} до ${boards.last}';
+
     final targetTable = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('В коя маса да се импортират данните?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text('В кода: маса ${payload.tableNumber}, $contents.'),
+            const SizedBox(height: 8),
             ListTile(
               title: const Text('Маса 1'),
               onTap: () => Navigator.pop(context, 1),
@@ -671,36 +698,34 @@ class _MatchScreenState extends State<MatchScreen> {
       return;
     }
 
+    // Картите не са в кода; тези на старата маса важат и за новите резултати.
+    payload.match.importedDeals.addAll({
+      ...targetMatch!.importedDeals,
+      for (final game in targetMatch.games) game.board.number: ?game.deal,
+    });
+    if (!await _replaceTable(targetTable, payload.match)) return;
+    _showUndo(
+      'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable',
+      () => _replaceTable(targetTable, targetMatch),
+    );
+  }
+
+  /// Сменя цялата маса и записва мача. При грешка показва съобщение и връща
+  /// false.
+  Future<bool> _replaceTable(int table, Match match) async {
     setState(() {
-      if (targetTable == 1) {
-        _table1Match = payload.match;
+      if (table == 1) {
+        _table1Match = match;
       } else {
-        _table2Match = payload.match;
-      }
-      if (targetTable == 1) {
-        _table1Match?.sortGames();
-      } else {
-        _table2Match?.sortGames();
+        _table2Match = match;
       }
     });
     try {
       await _autoSave();
+      return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Грешка при запис: $e')));
-      }
-      return;
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable',
-          ),
-        ),
-      );
+      _showMessage('Грешка при запис: $e');
+      return false;
     }
   }
 

@@ -32,19 +32,18 @@ class _LoadMatchScreenState extends State<LoadMatchScreen> {
   }
 
   Future<void> _openMatch(SavedMatchInfo info) async {
-    final data = await StorageService.loadMatchData(info.id);
-    if (data == null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Мачът не е намерен')));
-      return;
-    }
-
     final MatchMode mode;
     Match? singleMatch;
     Match? table1;
     Match? table2;
     try {
+      final data = await StorageService.loadMatchData(info.id);
+      if (data == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Мачът не е намерен')));
+        return;
+      }
       mode = MatchMode.values.byName(data['mode'] as String);
       if (mode == MatchMode.singleTable) {
         singleMatch = Match.fromJson(

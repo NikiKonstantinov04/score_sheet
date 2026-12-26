@@ -11,6 +11,9 @@ import 'package:score_sheet/scoring/kare.dart';
 import 'package:score_sheet/services/pbn.dart';
 import 'package:score_sheet/services/qr_service.dart';
 
+const _pbn =
+    'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3';
+
 void main() {
   group('Board', () {
     test('автоматично определя зона и дилър', () {
@@ -450,6 +453,13 @@ void main() {
     expect(back.match.games.single.score, match.games.single.score);
   });
 
+  test('PBN с много празни редове не спира приложението', () {
+    final watch = Stopwatch()..start();
+    expect(parsePbn('\n' * 2000000).deals, isEmpty);
+    // Преди поправката 10 000 реда отнемаха над 2 секунди.
+    expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+  });
+
   group('QR', () {
     Game g(int board, Contract contract, Direction declarer, int tricks) =>
         Game(
@@ -525,6 +535,18 @@ void main() {
       expect(back.match.games.single.score, 790);
     });
 
+    test('карти и анонси в стария код не се приемат', () {
+      final back = QrPayload.decode(
+        '{"tableNumber":1,"match":{"games":[{"boardNumber":1,"contract":'
+        '{"level":3,"suit":"noTrump"},"declarer":"north","tricksWon":9,'
+        '"deal":"$_pbn","bidding":[{"type":"bid","level":99,'
+        '"suit":"spade"}]}],"deals":{"7":"$_pbn"}}}',
+      )!;
+      expect(back.match.games.single.deal, isNull);
+      expect(back.match.games.single.bidding, isEmpty);
+      expect(back.match.importedDeals, isEmpty);
+    });
+
     test('чужд или повреден код → null', () {
       for (final bad in [
         '',
@@ -538,6 +560,13 @@ void main() {
         'BS2;1;0:P', // няма борд 0
         'BS2;1;1:P;1:P', // повторен борд
         'BS2;1;1:3NS', // отрязан
+        'BS2;1', // без бордове би изтрил масата
+        '{"tableNumber":1,"match":{}}',
+        'BS2;3;1:P', // няма маса 3
+        'BS2;1;1000:P',
+        'BS2;1;1:3NS9H41',
+        '{"tableNumber":1,"match":{"games":[{"boardNumber":1,"passedOut":true,'
+            '"hcp":-1}]}}',
       ]) {
         expect(QrPayload.decode(bad), isNull, reason: bad);
       }

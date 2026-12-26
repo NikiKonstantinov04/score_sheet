@@ -1,10 +1,11 @@
+import '../models/board.dart';
 import '../models/deal.dart';
 
 /// Раздаванията от PBN файл.
 typedef PbnImport = ({
   Map<int, Deal> deals,
 
-  /// Бордове с непълни или грешни карти.
+  /// Бордове с непълни или грешни карти или с невъзможен номер.
   Set<int> invalid,
 
   /// Бордове, които се срещат с различни карти; взето е първото раздаване.
@@ -19,7 +20,9 @@ PbnImport parsePbn(String text) {
 
   int? board;
   String? cards;
-  final tags = RegExp(r'^\s*\[(Board|Deal)\s+"([^"]*)"', multiLine: true);
+  // Не \s в началото: то минава и през редовете, а при много празни редове
+  // търсенето става квадратично и приложението спира.
+  final tags = RegExp(r'^[ \t]*\[(Board|Deal)\s+"([^"]*)"', multiLine: true);
   for (final tag in tags.allMatches(text)) {
     if (tag[1] == 'Board') {
       board = int.tryParse(tag[2]!.trim());
@@ -28,8 +31,10 @@ PbnImport parsePbn(String text) {
     }
     // Редът на двата реда не е гарантиран, затова чакаме и двата.
     if (board == null || cards == null) continue;
-    final deal = Deal.tryParse(cards);
-    if (board < 1 || deal == null) {
+    final deal = board < 1 || board > Board.maxNumber
+        ? null
+        : Deal.tryParse(cards);
+    if (deal == null) {
       invalid.add(board);
     } else if (deals.putIfAbsent(board, () => deal) != deal) {
       repeated.add(board);

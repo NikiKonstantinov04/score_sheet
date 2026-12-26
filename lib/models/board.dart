@@ -2,6 +2,9 @@ import 'enums.dart';
 
 /// Клас за борд
 class Board {
+  /// Най-големият номер, който се приема от чужд файл или QR код.
+  static const maxNumber = 999;
+
   final int number;
   final Zones zone;
   final Direction dealer;

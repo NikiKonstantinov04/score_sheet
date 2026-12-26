@@ -43,22 +43,35 @@ class QrPayload {
         '${game.hcp == null ? '' : 'H${game.hcp}'}';
   }
 
-  /// Връща null при чужд или повреден код.
+  /// Връща null при чужд или повреден код и при невъзможни стойности.
   static QrPayload? decode(String text) {
     try {
       // Телефон със старата версия показва JSON.
-      if (text.startsWith('{')) return _decodeJson(text);
-
-      final parts = text.split(';');
-      if (parts.length < 2 || parts.first != _version) return null;
-      final match = Match();
-      for (final part in parts.skip(2)) {
-        match.addGame(_decodeGame(part));
-      }
-      return QrPayload(tableNumber: int.parse(parts[1]), match: match);
+      final payload = text.startsWith('{')
+          ? _decodeJson(text)
+          : _decodeText(text);
+      return payload._isValid ? payload : null;
     } catch (_) {
       return null;
     }
+  }
+
+  bool get _isValid =>
+      (tableNumber == 1 || tableNumber == 2) &&
+      match.games.isNotEmpty &&
+      match.games.every((game) {
+        final hcp = game.hcp ?? 0;
+        return game.board.number <= Board.maxNumber && hcp >= 0 && hcp <= 40;
+      });
+
+  static QrPayload _decodeText(String text) {
+    final parts = text.split(';');
+    if (parts.first != _version) throw const FormatException();
+    final match = Match();
+    for (final part in parts.skip(2)) {
+      match.addGame(_decodeGame(part));
+    }
+    return QrPayload(tableNumber: int.parse(parts[1]), match: match);
   }
 
   static Game _decodeGame(String text) {
@@ -82,9 +95,16 @@ class QrPayload {
 
   static QrPayload _decodeJson(String text) {
     final map = jsonDecode(text) as Map<String, dynamic>;
+    // Старата версия не праща карти и анонси; ако ги има, кодът е променян.
+    final match = map['match'] as Map<String, dynamic>..remove('deals');
+    for (final game in match['games'] as List) {
+      (game as Map<String, dynamic>)
+        ..remove('deal')
+        ..remove('bidding');
+    }
     return QrPayload(
       tableNumber: map['tableNumber'] as int,
-      match: Match.fromJson(map['match'] as Map<String, dynamic>),
+      match: Match.fromJson(match),
     );
   }
 }
