@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/app.dart';
@@ -5,10 +9,57 @@ import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/deal_input_screen.dart';
 import 'package:score_sheet/screens/game_input_screen.dart';
 import 'package:score_sheet/screens/match_screen.dart';
+import 'package:score_sheet/screens/results_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/services/double_dummy.dart';
 import 'package:score_sheet/services/storage_service.dart';
+import 'package:score_sheet/services/theme_service.dart';
+import 'package:score_sheet/widgets/contract_text.dart';
+import 'package:score_sheet/widgets/deal_card.dart';
+import 'package:score_sheet/widgets/deal_diagram.dart';
+import 'package:score_sheet/widgets/match_analysis.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Диалог за файл, който веднага връща [text] (null = отказ).
+base class FakeFilePicker extends FilePickerPlatform {
+  final String? text;
+  FakeFilePicker(this.text);
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => text == null ? null : FakeFile(utf8.encode(text!));
+}
+
+final class FakeFile extends PlatformFile {
+  final Uint8List bytes;
+  FakeFile(this.bytes);
+
+  @override
+  String get name => 'boards.pbn';
+  @override
+  Uri get uri => Uri.parse('memory:boards.pbn');
+  @override
+  Never get xFile => throw UnimplementedError();
+  @override
+  int? lengthSync() => bytes.length;
+  @override
+  Future<int?> length() async => bytes.length;
+  @override
+  Future<Uint8List> readAsBytes() async => bytes;
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream.value(bytes);
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -21,12 +72,13 @@ void main() {
     'N:73.QJT.AQ54.T752 QT6.876.KJ9.AQ84 5.A95432.7632.K6 AKJ9842.K.T8.J93',
   )!;
 
-  Game game(int board, {Deal? deal}) => Game(
+  Game game(int board, {Deal? deal, int? hcp}) => Game(
     board: Board.auto(board),
     contract: Contract(level: 2, suit: Suit.spade),
     declarer: Direction.west,
     tricksWon: 7,
     deal: deal,
+    hcp: hcp,
   );
 
   void setSize(WidgetTester tester, Size size) {
@@ -191,13 +243,146 @@ void main() {
       );
       await waitForAnalysis(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Par: 2♠ EW = (NS -110)'), findsOneWidget);
+      expect(find.text('NS -110'), findsOneWidget);
+      expect(find.text(' EW'), findsOneWidget);
       expect(
         find.textContaining('Взети 7, възможни 8 (-1)', findRichText: true),
         findsOneWidget,
       );
     });
   }
+
+  // Борд 8: дилър West, без зона, оптимумът е 3NT за NS.
+  final deal8 = Deal.tryParse(
+    'N:K4.96.8654.AJT32 AQJ.KT8.QJT97.76 9653.AQ32.AK.K84 T872.J754.32.Q95',
+  )!;
+
+  for (final (size, theme, textScale) in const [
+    (Size(360, 740), ThemeMode.light, 1.0),
+    (Size(360, 740), ThemeMode.dark, 1.5),
+    (Size(1366, 768), ThemeMode.dark, 1.0),
+  ]) {
+    testWidgets('Диаграма при ${size.width}, ${theme.name}, ×$textScale', (
+      tester,
+    ) async {
+      setSize(tester, size);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      ThemeService.themeMode.value = theme;
+      addTearDown(() => ThemeService.themeMode.value = ThemeMode.system);
+      await tester.pumpWidget(const BridgeScoreApp());
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                body: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    DealCard(
+                      deal: deal8,
+                      board: Board.auto(8),
+                      game: null,
+                      onEdit: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      List<String?> texts(String key) => [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byKey(ValueKey(key)),
+            matching: find.byType(Text),
+          ),
+        ))
+          text.data,
+      ];
+
+      expect(texts('hand_north'), [
+        ...['♠', 'K 4', '♥', '9 6'],
+        ...['♦', '8 6 5 4', '♣', 'A J 10 3 2'],
+      ]);
+      expect(texts('hand_east'), [
+        ...['♠', 'A Q J', '♥', 'K 10 8'],
+        ...['♦', 'Q J 10 9 7', '♣', '7 6'],
+      ]);
+      expect(texts('hand_south'), [
+        ...['♠', '9 6 5 3', '♥', 'A Q 3 2'],
+        ...['♦', 'A K', '♣', 'K 8 4'],
+      ]);
+      expect(texts('hand_west'), [
+        ...['♠', '10 8 7 2', '♥', 'J 7 5 4'],
+        ...['♦', '3 2', '♣', 'Q 9 5'],
+      ]);
+
+      await waitForAnalysis(tester);
+      await tester.pumpAndSettle();
+
+      String? value(String key) =>
+          tester.widget<Text>(find.byKey(ValueKey(key))).data;
+      expect(
+        [for (final d in Direction.values) value('hcp_${d.name}')],
+        ['8', '13', '16', '3'],
+      );
+      List<String?> levels(Direction hand) => [
+        for (final suit in Suit.values) value('dd_${hand.name}_${suit.name}'),
+      ];
+      expect(levels(Direction.north), ['4', '2', '2', '1', '3']);
+      expect(levels(Direction.south), ['4', '2', '2', '1', '3']);
+      expect(levels(Direction.east), List.filled(5, '–'));
+      expect(levels(Direction.west), List.filled(5, '–'));
+
+      expect(find.text('Запад'), findsOneWidget);
+      expect(find.text('Никой'), findsOneWidget);
+      expect(find.text('3NT', findRichText: true), findsOneWidget);
+      expect(find.text(' NS'), findsOneWidget);
+      expect(find.text('NS +400'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(FittedBox).first).width,
+        lessThanOrEqualTo(420),
+      );
+    });
+  }
+
+  testWidgets('Диаграма без анализ: ръцете се виждат и при грешка', (
+    tester,
+  ) async {
+    for (final failed in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DealDiagram(deal: deal8, board: Board.auto(8), failed: failed),
+        ),
+      );
+      expect(find.text('A J 10 3 2'), findsOneWidget);
+      expect(
+        find.text(failed ? 'Анализът\nне успя' : 'Изчислява се…'),
+        findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets('Договорът следва размера на системния шрифт', (tester) async {
+    final contract = Contract(level: 3, suit: Suit.noTrump);
+    final widths = <double>[];
+    for (final scale in [1.0, 2.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery.withClampedTextScaling(
+            minScaleFactor: scale,
+            child: Center(child: ContractText(contract)),
+          ),
+        ),
+      );
+      widths.add(tester.getSize(find.byType(ContractText)).width);
+    }
+    expect(widths[1], widths[0] * 2);
+  });
 
   testWidgets('Отборно: „Върни“ не изтрива картите на другата маса', (
     tester,
@@ -258,7 +443,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await waitForAnalysis(tester);
-    expect(find.textContaining('Par: 2♠ EW'), findsOneWidget);
+    expect(find.text('NS -110'), findsOneWidget);
 
     await tester.tap(find.text('ЗАПАЗИ РЕЗУЛТАТА'));
     await tester.pumpAndSettle();
@@ -268,5 +453,321 @@ void main() {
       expect(saved.getGameByBoardNumber(1)!.deal, deal1, reason: table);
       expect(saved.getGameByBoardNumber(2)!.deal, isNull, reason: table);
     }
+  });
+
+  group('HCP от картите в каре', () {
+    Future<void> open(WidgetTester tester, GameInputScreen screen) async {
+      setSize(tester, const Size(1366, 1100));
+      await tester.pumpWidget(MaterialApp(home: screen));
+      await waitForAnalysis(tester);
+    }
+
+    String hcp(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    testWidgets('попълва се и се сменя с борда', (tester) async {
+      await open(
+        tester,
+        GameInputScreen(
+          showHcpField: true,
+          knownDeal: (board) => {1: deal1, 2: deal3}[board],
+        ),
+      );
+      expect(hcp(tester), '19');
+
+      Future<void> pickBoard(int number) async {
+        await tester.tap(find.byIcon(Icons.edit_outlined).first);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text('$number').last);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await waitForAnalysis(tester);
+      }
+
+      await pickBoard(2);
+      expect(hcp(tester), '${deal3.nsHcp}');
+      // Борд 3 е без карти – старото HCP не важи за него.
+      await pickBoard(3);
+      expect(hcp(tester), isEmpty);
+    });
+
+    testWidgets('записаното HCP не се сменя, само се показва разлика', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        GameInputScreen(
+          showHcpField: true,
+          existingGame: game(1, deal: deal1, hcp: 22),
+        ),
+      );
+      expect(hcp(tester), '22');
+      expect(find.text('По картите: 19'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '19');
+      await tester.pump();
+      expect(find.text('По картите: 19'), findsNothing);
+    });
+  });
+
+  group('Импорт от PBN', () {
+    final file =
+        '[Board "1"]\n[Deal "${deal1.toPbn()}"]\n\n'
+        '[Board "2"]\n[Deal "${deal3.toPbn()}"]\n';
+
+    Future<void> import(
+      WidgetTester tester,
+      MatchScreen screen,
+      String? text,
+    ) async {
+      setSize(tester, const Size(1366, 1100));
+      final old = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = FakeFilePicker(text);
+      addTearDown(() => FilePickerPlatform.instance = old);
+      await tester.pumpWidget(MaterialApp(home: screen));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Импорт на карти (PBN)'));
+      await tester.pumpAndSettle();
+    }
+
+    MatchScreen kare(Match match) => MatchScreen(
+      mode: MatchMode.singleTable,
+      existingSingleMatch: match,
+      savedMatchId: '1',
+      savedMatchName: 'Каре',
+    );
+
+    testWidgets('каре: изиграни и бъдещи бордове', (tester) async {
+      final match = Match(initialGames: [game(1, deal: deal3, hcp: 22)]);
+      await import(tester, kare(match), file);
+      expect(
+        find.textContaining('Ще се заменят различни карти в бордове 1.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('HCP не съвпада с картите в бордове 1.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Импортирай'));
+      await tester.pumpAndSettle();
+      expect(find.text('Внесени раздавания: 2'), findsOneWidget);
+
+      final data = await StorageService.loadMatchData('1');
+      final saved = Match.fromJson(
+        data!['singleMatch'] as Map<String, dynamic>,
+      );
+      expect(saved.games.single.deal, deal1);
+      expect(saved.games.single.hcp, 22);
+      expect(saved.dealFor(2), deal3);
+
+      // Новият борд 2 идва с картите и HCP.
+      await tester.pump(const Duration(seconds: 5)); // съобщението се скрива
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ДОБАВИ БОРД'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await waitForAnalysis(tester);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller!.text, '${deal3.nsHcp}');
+      expect(find.byType(DealDiagram), findsOneWidget);
+    });
+
+    testWidgets('отборно: и за двете маси', (tester) async {
+      final table1 = Match(initialGames: [game(1)]);
+      final table2 = Match(initialGames: [game(1), game(3)]);
+      await import(
+        tester,
+        MatchScreen(
+          mode: MatchMode.teamMatch,
+          existingTable1: table1,
+          existingTable2: table2,
+          savedMatchId: '1',
+          savedMatchName: 'Отборен',
+        ),
+        file,
+      );
+      await tester.tap(find.text('Импортирай'));
+      await tester.pumpAndSettle();
+      for (final table in [table1, table2]) {
+        expect(table.getGameByBoardNumber(1)!.deal, deal1);
+        expect(table.dealFor(2), deal3);
+      }
+      expect(table2.getGameByBoardNumber(3)!.deal, isNull);
+    });
+
+    testWidgets('отказ и чужд файл не променят мача', (tester) async {
+      final match = Match(initialGames: [game(1)]);
+      await import(tester, kare(match), file);
+      await tester.tap(find.text('Отказ'));
+      await tester.pumpAndSettle();
+      expect(match.dealFor(1), isNull);
+
+      await import(tester, kare(match), 'не е PBN');
+      expect(
+        find.text('Във файла няма раздавания в PBN формат'),
+        findsOneWidget,
+      );
+      await import(tester, kare(match), null);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(match.importedDeals, isEmpty);
+    });
+  });
+
+  group('Анализ на мача', () {
+    test('IMP спрямо par', () {
+      // EW играят 2♠ с 7 взятки: NS +50, а par е NS −110 → 160 = 4 IMP.
+      expect(AnalysedGame(game(1), deal1).impsVsPar(-110), 4);
+      expect(AnalysedGame(game(1), deal1, table: 1).impsVsPar(-110), 4);
+      // На маса 2 отбор A е EW.
+      expect(AnalysedGame(game(1), deal1, table: 2).impsVsPar(-110), -4);
+    });
+
+    Future<void> open(WidgetTester tester, ResultsScreen screen) async {
+      setSize(tester, const Size(500, 1200));
+      await tester.pumpWidget(MaterialApp(home: screen));
+      for (var i = 0; i < 100; i++) {
+        await tester.pump();
+        if (find.textContaining('Изчислени').evaluate().isEmpty) return;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+      }
+      fail('Анализът не приключи');
+    }
+
+    testWidgets('каре: само бордовете с карти', (tester) async {
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.singleTable,
+          singleMatch: Match(
+            initialGames: [
+              game(1, deal: deal1, hcp: 19),
+              game(3, hcp: 20),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('Анализ на мача'), findsOneWidget);
+      expect(find.text('7 / 8 (-1)', findRichText: true), findsOneWidget);
+      expect(find.text('-110'), findsOneWidget);
+      final analysis = tester.widget<MatchAnalysis>(find.byType(MatchAnalysis));
+      expect(analysis.games.map((g) => g.game.board.number), [1]);
+    });
+
+    testWidgets('отборно: картите от едната маса важат за двете', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.teamMatch,
+          table1: Match(initialGames: [game(1, deal: deal1)]),
+          table2: Match(initialGames: [game(1)]),
+        ),
+      );
+      final analysis = tester.widget<MatchAnalysis>(find.byType(MatchAnalysis));
+      expect(analysis.games.map((g) => g.table), [1, 2]);
+      expect(find.text('+4'), findsOneWidget);
+      expect(find.text('-4'), findsOneWidget);
+    });
+
+    testWidgets('диаграма: номера, Предишен, Следващ и ред от таблицата', (
+      tester,
+    ) async {
+      setSize(tester, const Size(400, 740));
+      await tester.pumpWidget(const BridgeScoreApp());
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => ResultsScreen(
+                mode: MatchMode.teamMatch,
+                table1: Match(
+                  initialGames: [
+                    game(1, deal: deal1),
+                    game(3, deal: deal3),
+                    game(5), // без карти – няма го в диаграмата
+                    game(8, deal: deal8),
+                  ],
+                ),
+                table2: Match(initialGames: [game(1), game(3), game(8)]),
+              ),
+            ),
+          );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('board_1')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(ResultsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await waitForAnalysis(tester);
+
+      DealDiagram diagram() => tester.widget(find.byType(DealDiagram));
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pump();
+        await tester.tap(finder);
+        await tester.pump();
+        await waitForAnalysis(tester);
+        await tester.pumpAndSettle();
+      }
+
+      bool enabled(String label) => tester
+          .widget<ButtonStyleButton>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.bySubtype<OutlinedButton>(),
+            ),
+          )
+          .enabled;
+
+      expect(diagram().board.number, 1);
+      expect(diagram().games, hasLength(2));
+      expect(find.byKey(const ValueKey('board_5')), findsNothing);
+      expect((enabled('Предишен'), enabled('Следващ')), (false, true));
+
+      await tap(find.text('Следващ'));
+      expect((diagram().board.number, diagram().deal), (3, deal3));
+      await tap(find.byKey(const ValueKey('board_8')));
+      expect((diagram().board.number, diagram().deal), (8, deal8));
+      expect(find.text('NS +400'), findsOneWidget);
+      expect((enabled('Предишен'), enabled('Следващ')), (true, false));
+      await tap(find.text('Предишен'));
+      expect(diagram().board.number, 3);
+
+      // Ред от таблицата връща диаграмата на екрана.
+      await tap(
+        find
+            .descendant(
+              of: find.byType(DataTable).last,
+              matching: find.text('8'),
+            )
+            .last,
+      );
+      expect(diagram().board.number, 8);
+      final top = tester.getTopLeft(find.byType(DealDiagram)).dy;
+      expect(top, inInclusiveRange(0, 740));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('без карти няма анализ', (tester) async {
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.singleTable,
+          singleMatch: Match(initialGames: [game(1, hcp: 20)]),
+        ),
+      );
+      expect(find.byType(MatchAnalysis), findsNothing);
+    });
   });
 }

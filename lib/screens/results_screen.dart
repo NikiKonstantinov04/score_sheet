@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../scoring/kare.dart';
+import '../widgets/contract_text.dart';
 import '../widgets/game_colors.dart';
+import '../widgets/match_analysis.dart';
 import '../widgets/score_side.dart';
 
 class ResultsScreen extends StatelessWidget {
@@ -365,9 +367,7 @@ class ResultsScreen extends StatelessWidget {
                               ),
                             ),
                             DataCell(Text(_zoneText(game.board.zone))),
-                            DataCell(
-                              _buildFormattedContract(context, game.contract),
-                            ),
+                            DataCell(ContractText(game.contract)),
                             DataCell(
                               Text(
                                 _getDeclarerLetter(game.declarer),
@@ -391,6 +391,7 @@ class ResultsScreen extends StatelessWidget {
             ),
           ),
         ),
+        ..._buildAnalysis(),
       ],
     );
   }
@@ -554,10 +555,7 @@ class ResultsScreen extends StatelessWidget {
                             ),
                             DataCell(
                               game1 != null
-                                  ? _buildFormattedContract(
-                                      context,
-                                      game1.contract,
-                                    )
+                                  ? ContractText(game1.contract)
                                   : const Text('--'),
                             ),
                             DataCell(
@@ -572,10 +570,7 @@ class ResultsScreen extends StatelessWidget {
                             ),
                             DataCell(
                               game2 != null
-                                  ? _buildFormattedContract(
-                                      context,
-                                      game2.contract,
-                                    )
+                                  ? ContractText(game2.contract)
                                   : const Text('--'),
                             ),
                             DataCell(
@@ -608,8 +603,31 @@ class ResultsScreen extends StatelessWidget {
             ),
           ),
         ),
+        ..._buildAnalysis(),
       ],
     );
+  }
+
+  /// Анализът се показва само за изиграни бордове с въведени карти.
+  List<Widget> _buildAnalysis() {
+    final matches = [?singleMatch, ?table1, ?table2];
+    final games = <AnalysedGame>[];
+    for (final (index, match) in matches.indexed) {
+      for (final game in match.games) {
+        final number = game.board.number;
+        final deal = matches.map((m) => m.dealFor(number)).nonNulls.firstOrNull;
+        if (deal == null) continue;
+        final table = mode == MatchMode.teamMatch ? index + 1 : null;
+        games.add(AnalysedGame(game, deal, table: table));
+      }
+    }
+    if (games.isEmpty) return const [];
+    // Двете маси на един борд са една до друга.
+    games.sort((a, b) {
+      final byBoard = a.game.board.number.compareTo(b.game.board.number);
+      return byBoard != 0 ? byBoard : (a.table ?? 0).compareTo(b.table ?? 0);
+    });
+    return [const SizedBox(height: 24), MatchAnalysis(games: games)];
   }
 
   Widget _buildTotalCard(
@@ -656,54 +674,6 @@ class ResultsScreen extends StatelessWidget {
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFormattedContract(BuildContext context, Contract? contract) {
-    if (contract == null) {
-      return const Text(
-        'Пас',
-        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-      );
-    }
-
-    return RichText(
-      text: TextSpan(
-        style: TextStyle(
-          fontSize: 15,
-          color: Theme.of(context).colorScheme.onSurface,
-        ),
-        children: [
-          TextSpan(
-            text: '${contract.level}',
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-          TextSpan(
-            text: contract.suit.symbol,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: suitColor(context, contract.suit),
-              fontSize: 16,
-            ),
-          ),
-          if (contract.doubled)
-            TextSpan(
-              text: ' X',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: negativeColor(context),
-              ),
-            ),
-          if (contract.redoubled)
-            TextSpan(
-              text: ' XX',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: redoubleColor(context),
-              ),
-            ),
         ],
       ),
     );

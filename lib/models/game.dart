@@ -58,6 +58,12 @@ class Game {
   /// Използва стандартния бридж скоринг.
   int get score => _calculateScore();
 
+  /// Резултатът от гледна точка на NS.
+  int get nsScore =>
+      declarer == Direction.north || declarer == Direction.south
+      ? score
+      : -score;
+
   int _calculateScore() {
     final contract = this.contract;
     if (contract == null) return 0;

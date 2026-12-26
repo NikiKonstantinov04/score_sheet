@@ -60,6 +60,10 @@ class DoubleDummy {
         ];
 }
 
+// Готовите анализи, за да не се смята един борд два пъти, докато приложението
+// е отворено.
+final _cache = <String, DoubleDummy>{};
+
 /// Смята в отделен isolate, защото може да отнеме секунди.
 Future<DoubleDummy> analyseDoubleDummy(Deal deal, Board board) async {
   final pbn = deal.toPbn();
@@ -70,7 +74,8 @@ Future<DoubleDummy> analyseDoubleDummy(Deal deal, Board board) async {
     Zones.ns => 2,
     Zones.ew => 3,
   };
-  return DoubleDummy(await _run(pbn, dealer, vulnerable));
+  final key = '$pbn $dealer $vulnerable';
+  return _cache[key] ??= DoubleDummy(await _run(pbn, dealer, vulnerable));
 }
 
 // Отделна функция, за да не се копира нищо излишно в isolate-а.

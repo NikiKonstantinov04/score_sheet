@@ -20,25 +20,43 @@ class Deal {
 
   static const _suits = [Suit.spade, Suit.heart, Suit.diamond, Suit.club];
 
+  /// Картите на [hand] в [suit] от най-високата, напр. `AJT32`.
+  String holding(Direction hand, Suit suit) => [
+    for (var rank = 12; rank >= 0; rank--)
+      if (owners[cardIndex(suit, rank)] == hand) ranks[rank],
+  ].join();
+
   /// Напр. `N:QJ6.K652.J85.T98 873… K5… AT942…` – ръцете са N, E, S, W.
   String toPbn() {
-    String holding(Direction hand, Suit suit) => [
-      for (var rank = 12; rank >= 0; rank--)
-        if (owners[cardIndex(suit, rank)] == hand) ranks[rank],
-    ].join();
     return 'N:${Direction.values.map((hand) => _suits.map((s) => holding(hand, s)).join('.')).join(' ')}';
   }
 
-  /// Чете записаното от [toPbn]; null при липсващо или повредено разпределение,
-  /// за да не се губи целият мач заради него.
+  /// Оньорните точки (A=4, K=3, Q=2, J=1) на [hand].
+  int hcp(Direction hand) {
+    var points = 0;
+    for (var card = 0; card < 52; card++) {
+      final rank = card % 13;
+      if (owners[card] == hand && rank > 8) points += rank - 8;
+    }
+    return points;
+  }
+
+  int get nsHcp => hcp(Direction.north) + hcp(Direction.south);
+
+  /// Чете PBN; първата ръка може да е всяка от четирите. Връща null при липсващо
+  /// или повредено разпределение, за да не се губи целият мач заради него.
   static Deal? tryParse(Object? pbn) {
-    if (pbn is! String || !pbn.startsWith('N:')) return null;
-    final hands = pbn.substring(2).split(' ');
+    if (pbn is! String) return null;
+    final match = RegExp(r'^\s*([NESW]):(.*)$').firstMatch(pbn);
+    if (match == null) return null;
+    final first = 'NESW'.indexOf(match[1]!);
+    final hands = match[2]!.trim().split(RegExp(r'\s+'));
     if (hands.length != 4) return null;
 
     final owners = List<Direction?>.filled(52, null);
-    for (final hand in Direction.values) {
-      final suits = hands[hand.index].split('.');
+    for (var i = 0; i < 4; i++) {
+      final hand = Direction.values[(first + i) % 4];
+      final suits = hands[i].split('.');
       if (suits.length != 4) return null;
       for (var s = 0; s < 4; s++) {
         for (final char in suits[s].split('')) {

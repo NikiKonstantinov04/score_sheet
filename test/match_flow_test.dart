@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/models/models.dart';
@@ -126,6 +128,52 @@ void main() {
     expect(await savedBoards(), [1, 2]);
     expect(find.byType(Dismissible), findsNWidgets(2));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('„Изтрий всички игри“ се връща с „Върни“', (tester) async {
+    final match = Match()
+      ..addGame(game(1))
+      ..addGame(game(2));
+    await openMatch(tester, match, const Size(400, 860));
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изтрий всички игри');
+    await tapText(tester, 'Изтрий');
+    expect(find.text('Всички игри са изтрити'), findsOneWidget);
+    expect(await savedBoards(), isEmpty);
+
+    await tapText(tester, 'Върни');
+    expect(await savedBoards(), [1, 2]);
+    expect(find.byType(Dismissible), findsNWidgets(2));
+  });
+
+  testWidgets('Затваряне на прозореца с промени пита веднъж', (tester) async {
+    await openMatch(tester, Match(), const Size(1366, 768));
+    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+
+    // Промени има и в борда, и в анонсите над него.
+    await tapText(tester, 'ДОБАВИ БОРД');
+    await tapText(tester, '♠');
+    await tapText(tester, 'Анонси');
+    await tapText(tester, 'Pass');
+
+    for (final (button, response) in [
+      ('Остани', AppExitResponse.cancel),
+      ('Излез без запис', AppExitResponse.exit),
+    ]) {
+      final exit = tester.binding.handleRequestAppExit();
+      await tester.pumpAndSettle();
+      expect(find.text('Незаписани промени'), findsOneWidget);
+      // Второ натискане на X не отваря втори въпрос.
+      expect(
+        await tester.binding.handleRequestAppExit(),
+        AppExitResponse.cancel,
+      );
+      await tapText(tester, button);
+      expect(await exit, response);
+      expect(find.text('Незаписани промени'), findsNothing);
+    }
   });
 
   testWidgets('Преименуване пази данните; отказано изтриване пази реда', (

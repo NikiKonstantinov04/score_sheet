@@ -33,7 +33,9 @@ dependencies:
   shared_preferences: ^2.5.5
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.0.1
-  permission_handler: ^11.3.0
+  permission_handler: ^13.1.1
+  # Избор на PBN файл; на Windows е само Dart и не пипа windows/
+  file_picker: ^13.6.3
   # Double dummy solver (C++), виж packages/dds/README.md
   dds:
     path: packages/dds

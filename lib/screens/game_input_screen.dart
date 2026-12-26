@@ -24,8 +24,8 @@ class GameInputScreen extends StatefulWidget {
   /// Без него бутонът не се показва.
   final VoidCallback? onNext;
 
-  /// Картите на борда, ако са въведени на другата маса.
-  final Deal? Function(int boardNumber)? otherTableDeal;
+  /// Картите на борда, ако вече са известни от другата маса или от файл.
+  final Deal? Function(int boardNumber)? knownDeal;
 
   const GameInputScreen({
     super.key,
@@ -34,7 +34,7 @@ class GameInputScreen extends StatefulWidget {
     this.existingGame,
     this.firstBoard = 1,
     this.onNext,
-    this.otherTableDeal,
+    this.knownDeal,
   });
 
   @override
@@ -53,7 +53,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
   List<Bid> _bidding = [];
 
   Deal? _deal;
-  // false, ако картите са взети от другата маса и важат само за този борд.
+  // false, ако картите са от [GameInputScreen.knownDeal] и важат само за този борд.
   bool _ownDeal = false;
 
   int _tricks = 7;
@@ -96,7 +96,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
       _currentBoard = Board.auto(nextBoardNumber);
       _tricks = 6 + _level;
     }
-    _deal ??= widget.otherTableDeal?.call(_currentBoard.number);
+    _deal ??= widget.knownDeal?.call(_currentBoard.number);
+    if (_hcp == null) _fillHcp();
     _initial = _snapshot;
   }
 
@@ -134,6 +135,14 @@ class _GameInputScreenState extends State<GameInputScreen> {
       _tricks += delta;
       _tricksEdited = true;
     });
+  }
+
+  /// В каре HCP на NS следва от картите.
+  void _fillHcp() {
+    final deal = _deal;
+    if (deal == null || !widget.showHcpField) return;
+    _hcp = deal.nsHcp;
+    _hcpController.text = '$_hcp';
   }
 
   /// Бутоните +/−; от празно поле започват от средата (20).
@@ -351,7 +360,25 @@ class _GameInputScreenState extends State<GameInputScreen> {
     setState(() {
       _deal = result.deal;
       _ownDeal = true;
+      _fillHcp();
     });
+  }
+
+  /// При друг борд важат неговите карти, ако са известни.
+  void _changeDealBoard(int boardNumber) {
+    final known = widget.knownDeal?.call(boardNumber);
+    if (known != null) {
+      _deal = known;
+      _ownDeal = false;
+      _fillHcp();
+    } else if (!_ownDeal && _deal != null) {
+      // Картите и попълненото от тях HCP са за предишния борд.
+      if (_hcp == _deal!.nsHcp) {
+        _hcp = null;
+        _hcpController.clear();
+      }
+      _deal = null;
+    }
   }
 
   Widget _buildDealCard() => DealCard(
@@ -426,15 +453,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                                   setState(() {
                                     if (clearBidding) _bidding = [];
                                     _currentBoard = board;
-                                    final other = widget.otherTableDeal?.call(
-                                      boardNum,
-                                    );
-                                    if (other != null) {
-                                      _deal = other;
-                                      _ownDeal = false;
-                                    } else if (!_ownDeal) {
-                                      _deal = null;
-                                    }
+                                    _changeDealBoard(boardNum);
                                   });
                                   Navigator.pop(context);
                                   if (clearBidding) {
@@ -1207,6 +1226,13 @@ class _GameInputScreenState extends State<GameInputScreen> {
                         if (_hcp == null)
                           Text(
                             'Въведете 0–40',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.error,
+                            ),
+                          )
+                        else if (_deal != null && _hcp != _deal!.nsHcp)
+                          Text(
+                            'По картите: ${_deal!.nsHcp}',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.error,
                             ),

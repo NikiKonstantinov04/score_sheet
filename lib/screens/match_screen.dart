@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:math' show max;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../scoring/scoring.dart';
+import '../services/pbn.dart';
 import '../services/storage_service.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/score_side.dart';
@@ -108,22 +111,137 @@ class _MatchScreenState extends State<MatchScreen> {
     return _selectedTable == 1 ? _table1Match : _table2Match;
   }
 
-  /// Другата маса при отборно; null в каре.
-  Match? get _otherMatch => widget.mode == MatchMode.singleTable
-      ? null
-      : _selectedTable == 1
-      ? _table2Match
-      : _table1Match;
+  /// Масите в мача – една в каре, две при отборно.
+  List<Match> get _matches => [?_singleMatch, ?_table1Match, ?_table2Match];
 
-  Deal? _otherTableDeal(int boardNumber) =>
-      _otherMatch?.getGameByBoardNumber(boardNumber)?.deal;
+  Deal? _knownDeal(int boardNumber) =>
+      _matches.map((m) => m.dealFor(boardNumber)).nonNulls.firstOrNull;
 
-  /// На двете маси се играят едни и същи карти – пазим ги еднакви.
-  void _shareDeal(Game game) {
-    final number = game.board.number;
-    final other = _otherMatch?.getGameByBoardNumber(number);
-    if (other == null || other.deal == game.deal) return;
-    _otherMatch!.replaceGame(number, other.withDeal(game.deal));
+  /// На двете маси се играят едни и същи карти – пазим ги еднакви,
+  /// както и внесените от файл.
+  void _shareDeal(int boardNumber, Deal? deal) {
+    for (final match in _matches) {
+      final game = match.getGameByBoardNumber(boardNumber);
+      if (game != null && game.deal != deal) {
+        match.replaceGame(boardNumber, game.withDeal(deal));
+      }
+      if (match.importedDeals.containsKey(boardNumber)) {
+        if (deal == null) {
+          match.importedDeals.remove(boardNumber);
+        } else {
+          match.importedDeals[boardNumber] = deal;
+        }
+      }
+    }
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Внася картите от PBN файл, и за още неизиграните бордове.
+  Future<void> _importPbn() async {
+    _hideUndo();
+    final PbnImport import;
+    try {
+      // Разширението pbn няма MIME тип в Android, затова се показва всичко.
+      final file = await FilePicker.pickFile();
+      if (file == null) return;
+      // Истинските файлове са до няколкостотин KB.
+      if ((await file.length() ?? 0) > 10 * 1024 * 1024) {
+        _showMessage('Файлът е твърде голям за PBN');
+        return;
+      }
+      import = parsePbn(
+        utf8.decode(await file.readAsBytes(), allowMalformed: true),
+      );
+    } catch (e) {
+      _showMessage('Файлът не може да се прочете: $e');
+      return;
+    }
+    if (!mounted) return;
+    if (import.deals.isEmpty) {
+      _showMessage('Във файла няма раздавания в PBN формат');
+      return;
+    }
+
+    if (!await _confirmImport(import) || !mounted) return;
+    await _ensureSaved();
+    if (!mounted) return;
+    if (_savedMatchId == null) {
+      _showMessage('Импортът е отказан – мачът не е запазен');
+      return;
+    }
+
+    setState(() {
+      for (final MapEntry(key: number, value: deal) in import.deals.entries) {
+        for (final match in _matches) {
+          match.importedDeals[number] = deal;
+        }
+        _shareDeal(number, deal);
+      }
+    });
+    try {
+      await _autoSave();
+    } catch (e) {
+      _showMessage('Грешка при запис: $e');
+      return;
+    }
+    _showMessage('Внесени раздавания: ${import.deals.length}');
+  }
+
+  /// Показва какво има във файла и какво ще се промени.
+  Future<bool> _confirmImport(PbnImport import) async {
+    String list(Iterable<int> boards) => (boards.toList()..sort()).join(', ');
+    final deals = import.deals;
+    final replaced = deals.keys.where((n) {
+      final known = _knownDeal(n);
+      return known != null && known != deals[n];
+    });
+    // Записаното HCP не се пипа, за да не се сменят резултати без въпрос.
+    final otherHcp = (_singleMatch?.games ?? const <Game>[])
+        .where((g) {
+          final deal = deals[g.board.number];
+          return deal != null && g.hcp != null && g.hcp != deal.nsHcp;
+        })
+        .map((g) => g.board.number);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Импорт на раздавания'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              'Раздавания във файла: ${deals.length} '
+                  '(бордове ${list(deals.keys)}).',
+              if (replaced.isNotEmpty)
+                'Ще се заменят различни карти в бордове ${list(replaced)}.',
+              if (otherHcp.isNotEmpty)
+                'Записаното HCP не съвпада с картите в бордове '
+                    '${list(otherHcp)}. То няма да се промени.',
+              if (import.invalid.isNotEmpty)
+                'Пропуснати с непълни карти: ${list(import.invalid)}.',
+              if (import.repeated.isNotEmpty)
+                'Срещат се с различни карти, взети са първите: '
+                    '${list(import.repeated)}.',
+            ].join('\n\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отказ'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Импортирай'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
   }
 
   String _getDeclarerLetter(Direction declarer) {
@@ -196,7 +314,7 @@ class _MatchScreenState extends State<MatchScreen> {
           showHcpField: widget.mode == MatchMode.singleTable,
           firstBoard: firstBoard,
           onNext: () => next = true,
-          otherTableDeal: _otherTableDeal,
+          knownDeal: _knownDeal,
         ),
       ),
     );
@@ -204,16 +322,16 @@ class _MatchScreenState extends State<MatchScreen> {
     if (!mounted) return;
     if (newGame == null) return;
 
-    // Не е в _insertGame: „Върни“ не бива да пипа картите на другата маса.
-    _shareDeal(newGame);
-    final saved = await _insertGame(currentMatch, newGame);
+    // Не е в _insertGames: „Върни“ не бива да пипа картите на другата маса.
+    _shareDeal(newGame.board.number, newGame.deal);
+    final saved = await _insertGames(currentMatch, [newGame]);
     if (saved && next && mounted) await _addGame(newGame.board.number + 1);
   }
 
-  /// Добавя игра и записва мача. При грешка показва съобщение и връща false.
-  Future<bool> _insertGame(Match match, Game game) async {
+  /// Добавя игри и записва мача. При грешка показва съобщение и връща false.
+  Future<bool> _insertGames(Match match, List<Game> games) async {
     try {
-      match.addGame(game);
+      games.forEach(match.addGame);
       match.sortGames();
       setState(() {});
       await _autoSave();
@@ -235,6 +353,15 @@ class _MatchScreenState extends State<MatchScreen> {
     if (currentMatch == null) return;
     final removed = currentMatch.removeGameByBoardNumber(boardNumber);
     if (removed == null) return;
+    await _saveRemoval(currentMatch, [removed], 'Борд $boardNumber е изтрит');
+  }
+
+  /// Записва мача след изтриване и предлага „Върни“ за [removed].
+  Future<void> _saveRemoval(
+    Match match,
+    List<Game> removed,
+    String message,
+  ) async {
     setState(() {});
     try {
       await _autoSave();
@@ -250,13 +377,13 @@ class _MatchScreenState extends State<MatchScreen> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('Борд $boardNumber е изтрит'),
+          content: Text(message),
           duration: const Duration(seconds: 6),
           persist: false,
           action: SnackBarAction(
             label: 'Върни',
             onPressed: () {
-              if (mounted) _insertGame(currentMatch, removed);
+              if (mounted) _insertGames(match, removed);
             },
           ),
         ),
@@ -266,6 +393,7 @@ class _MatchScreenState extends State<MatchScreen> {
   Future<void> _clearAllGames() async {
     final currentMatch = _getCurrentMatch();
     if (currentMatch == null || currentMatch.games.isEmpty) return;
+    _hideUndo();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -292,9 +420,9 @@ class _MatchScreenState extends State<MatchScreen> {
 
     if (!mounted) return;
     if (confirmed == true) {
+      final removed = currentMatch.games.toList();
       currentMatch.clear();
-      setState(() {});
-      await _autoSave();
+      await _saveRemoval(currentMatch, removed, 'Всички игри са изтрити');
     }
   }
 
@@ -327,7 +455,7 @@ class _MatchScreenState extends State<MatchScreen> {
           usedBoardNumbers: usedBoardNumbers,
           showHcpField: widget.mode == MatchMode.singleTable,
           existingGame: game,
-          otherTableDeal: _otherTableDeal,
+          knownDeal: _knownDeal,
         ),
       ),
     );
@@ -337,7 +465,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
     try {
       currentMatch.replaceGame(game.board.number, editedGame);
-      _shareDeal(editedGame);
+      _shareDeal(editedGame.board.number, editedGame.deal);
       currentMatch.sortGames();
       setState(() {});
       await _autoSave();
@@ -426,7 +554,7 @@ class _MatchScreenState extends State<MatchScreen> {
     }
 
     final payload = QrPayload(tableNumber: table, match: match);
-    final qrData = payload.toJsonString();
+    final qrData = payload.encode();
 
     if (!mounted) return;
 
@@ -478,7 +606,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
     if (scannedData == null || !mounted) return;
 
-    final payload = QrPayload.fromJsonString(scannedData);
+    final payload = QrPayload.decode(scannedData);
     if (payload == null) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -665,17 +793,30 @@ class _MatchScreenState extends State<MatchScreen> {
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'clear') _clearAllGames();
+              if (value == 'pbn') _importPbn();
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'pbn',
+                child: Row(
+                  children: [
+                    Icon(Icons.file_open_outlined),
+                    SizedBox(width: 8),
+                    Flexible(child: Text('Импорт на карти (PBN)')),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'clear',
                 child: Row(
                   children: [
                     Icon(Icons.delete_sweep_outlined, color: Colors.red),
                     SizedBox(width: 8),
-                    Text(
-                      'Изтрий всички игри',
-                      style: TextStyle(color: Colors.red),
+                    Flexible(
+                      child: Text(
+                        'Изтрий всички игри',
+                        style: TextStyle(color: Colors.red),
+                      ),
                     ),
                   ],
                 ),

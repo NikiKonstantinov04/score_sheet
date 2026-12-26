@@ -1,3 +1,4 @@
+import 'deal.dart';
 import 'enums.dart';
 import 'game.dart';
 
@@ -5,6 +6,9 @@ import 'game.dart';
 class Match {
   // Частен списък, за да контролираме достъпа и модификациите.
   final List<Game> _games = [];
+
+  /// Карти от PBN файл по номер на борд, включително за още неизиграни бордове.
+  final Map<int, Deal> importedDeals = {};
 
   /// Създава празен мач или с начален списък от игри.
   Match({List<Game>? initialGames}) {
@@ -83,6 +87,11 @@ class Match {
   ///Метод за записване и четене в паметта на устройството
   Map<String, dynamic> toJson() => {
     'games': _games.map((g) => g.toJson()).toList(),
+    if (importedDeals.isNotEmpty)
+      'deals': {
+        for (final MapEntry(:key, :value) in importedDeals.entries)
+          '$key': value.toPbn(),
+      },
   };
 
   factory Match.fromJson(Map<String, dynamic> json) {
@@ -90,6 +99,14 @@ class Match {
     final gamesJson = json['games'] as List<dynamic>? ?? [];
     for (final gJson in gamesJson) {
       match.addGame(Game.fromJson(gJson as Map<String, dynamic>));
+    }
+    // Старите записи нямат това поле; повредените карти се пропускат.
+    if (json['deals'] case final Map<String, dynamic> deals) {
+      for (final MapEntry(:key, :value) in deals.entries) {
+        final number = int.tryParse(key);
+        final deal = Deal.tryParse(value);
+        if (number != null && deal != null) match.importedDeals[number] = deal;
+      }
     }
     return match;
   }
@@ -102,6 +119,10 @@ class Match {
     _games[index] = newGame;
     return true;
   }
+
+  /// Картите на борда – от играта или от внесения файл.
+  Deal? dealFor(int boardNumber) =>
+      getGameByBoardNumber(boardNumber)?.deal ?? importedDeals[boardNumber];
 
   /// Сортира игрите по номер на борда във възходящ ред.
   void sortGames() {

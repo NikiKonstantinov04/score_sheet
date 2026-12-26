@@ -8,6 +8,7 @@ import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/scoring/kare.dart';
+import 'package:score_sheet/services/pbn.dart';
 import 'package:score_sheet/services/qr_service.dart';
 
 void main() {
@@ -442,11 +443,105 @@ void main() {
           bidding: const [Bid.bid(4, Suit.spade), Bid.pass()],
         ),
       );
-    final s = QrPayload(tableNumber: 2, match: match).toJsonString();
+    final s = QrPayload(tableNumber: 2, match: match).encode();
     expect(s.contains('bidding'), isFalse);
-    final back = QrPayload.fromJsonString(s)!;
+    final back = QrPayload.decode(s)!;
     expect(back.tableNumber, 2);
     expect(back.match.games.single.score, match.games.single.score);
+  });
+
+  group('QR', () {
+    Game g(int board, Contract contract, Direction declarer, int tricks) =>
+        Game(
+          board: Board.auto(board),
+          contract: contract,
+          declarer: declarer,
+          tricksWon: tricks,
+        );
+
+    test('всички бои, посоки, контра, HCP и четири паса', () {
+      final match = Match(
+        initialGames: [
+          g(1, Contract(level: 1, suit: Suit.club), Direction.north, 0),
+          g(
+            2,
+            Contract(level: 7, suit: Suit.diamond, doubled: true),
+            Direction.east,
+            13,
+          ),
+          g(
+            3,
+            Contract(level: 4, suit: Suit.heart, redoubled: true),
+            Direction.south,
+            10,
+          ),
+          g(16, Contract(level: 4, suit: Suit.spade), Direction.west, 9),
+          Game(
+            board: Board.auto(17),
+            contract: Contract(level: 3, suit: Suit.noTrump),
+            declarer: Direction.north,
+            tricksWon: 9,
+            hcp: 24,
+          ),
+          Game.passedOut(board: Board.auto(18)),
+          Game.passedOut(board: Board.auto(19), hcp: 0),
+        ],
+      );
+      final text = QrPayload(tableNumber: 2, match: match).encode();
+      expect(
+        text,
+        'BS2;2;1:1CN0;2:7DXE13;3:4HXXS10;16:4SW9;17:3NN9H24;18:P;19:PH0',
+      );
+      final back = QrPayload.decode(text)!;
+      expect(back.tableNumber, 2);
+      expect(back.match.toJson(), match.toJson());
+    });
+
+    test('40 борда са под 500 знака', () {
+      // Дотук кодът е с едри точки; границата на един QR код е 2953.
+      final match = Match(
+        initialGames: [
+          for (var n = 1; n <= 40; n++)
+            g(
+              n,
+              Contract(level: 4, suit: Suit.heart, redoubled: true),
+              Direction.south,
+              10,
+            ),
+        ],
+      );
+      final text = QrPayload(tableNumber: 1, match: match).encode();
+      expect(text.length, lessThan(500));
+      expect(QrPayload.decode(text)!.match.games, hasLength(40));
+    });
+
+    test('чете кода на старата версия', () {
+      final back = QrPayload.decode(
+        '{"tableNumber":1,"match":{"games":[{"boardNumber":3,"contract":'
+        '{"level":4,"suit":"spade","doubled":true,"redoubled":false},'
+        '"declarer":"west","tricksWon":10}]}}',
+      )!;
+      expect(back.tableNumber, 1);
+      expect(back.match.games.single.score, 790);
+    });
+
+    test('чужд или повреден код → null', () {
+      for (final bad in [
+        '',
+        'https://example.com',
+        '{"a":1}',
+        'BS2',
+        'BS2;x',
+        'BS3;1;1:P',
+        'BS2;1;1:8NS9', // няма ниво 8
+        'BS2;1;1:3NS14', // 14 взятки
+        'BS2;1;0:P', // няма борд 0
+        'BS2;1;1:P;1:P', // повторен борд
+        'BS2;1;1:3NS', // отрязан
+      ]) {
+        expect(QrPayload.decode(bad), isNull, reason: bad);
+      }
+    });
   });
 
   test('Каре: таблицата е симетрична, в зона 37+ HCP → 2000', () {
@@ -513,8 +608,8 @@ void main() {
       expect(back.hcp, 22);
       expect(back.bidding.length, 4);
 
-      final qr = QrPayload.fromJsonString(
-        QrPayload(tableNumber: 1, match: only(g)).toJsonString(),
+      final qr = QrPayload.decode(
+        QrPayload(tableNumber: 1, match: only(g)).encode(),
       )!;
       expect(qr.match.games.single.isPassedOut, isTrue);
     });
@@ -551,7 +646,7 @@ void main() {
         5,
         '',
         'N:',
-        pbn.replaceFirst('N:', 'E:'),
+        pbn.replaceFirst('N:', 'X:'),
         pbn.replaceFirst('QJ6', 'QJ'), // липсва карта
         pbn.replaceFirst('QJ6', 'QJ8'), // повторена карта
         pbn.replaceFirst('QJ6', 'QJ1'), // няма такъв ранг
@@ -560,6 +655,62 @@ void main() {
       ]) {
         expect(Deal.tryParse(bad), isNull, reason: '$bad');
       }
+    });
+
+    test('първата ръка може да е всяка', () {
+      final hands = pbn.substring(2).split(' ');
+      final fromSouth = 'S:${[...hands.skip(2), ...hands.take(2)].join('  ')} ';
+      expect(Deal.tryParse(fromSouth), Deal.tryParse(pbn));
+    });
+
+    test('HCP на NS', () {
+      // N: QJ6 K652 J85 T98 = 7, S: K5 T83 KQ9 A7652 = 12
+      expect(Deal.tryParse(pbn)!.nsHcp, 19);
+      expect(Direction.values.map(Deal.tryParse(pbn)!.hcp), [7, 7, 12, 14]);
+      expect(
+        Deal.tryParse(
+          'N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. '
+          '...AKQJT98765432',
+        )!.nsHcp,
+        20,
+      );
+    });
+
+    test('внесените карти се пазят с мача, но не и в QR', () {
+      final deal = Deal.tryParse(pbn)!;
+      final match = Match()..importedDeals[7] = deal;
+      final json = match.toJson();
+      expect(Match.fromJson(json).dealFor(7), deal);
+      expect(Match.fromJson(json).dealFor(8), isNull);
+      expect(Match().toJson().containsKey('deals'), isFalse);
+
+      // Повреден запис на картите не разваля мача.
+      final broken = Match.fromJson({
+        'games': <dynamic>[],
+        'deals': {'1': 'боклук', 'x': pbn, '3': pbn},
+      });
+      expect(broken.importedDeals.keys, [3]);
+      expect(
+        Match.fromJson({'games': <dynamic>[], 'deals': 5}).importedDeals,
+        isEmpty,
+      );
+
+      final payload = QrPayload(tableNumber: 1, match: match);
+      expect(payload.encode().contains('deals'), isFalse);
+    });
+
+    test('nsScore е от гледна точка на NS', () {
+      Game by(Direction declarer) => Game(
+        board: Board.auto(1),
+        contract: Contract(level: 1, suit: Suit.club),
+        declarer: declarer,
+        tricksWon: 7,
+      );
+      expect(by(Direction.north).nsScore, 70);
+      expect(by(Direction.south).nsScore, 70);
+      expect(by(Direction.east).nsScore, -70);
+      expect(by(Direction.west).nsScore, -70);
+      expect(Game.passedOut(board: Board.auto(1)).nsScore, 0);
     });
 
     test('записва се с играта, но не и в QR', () {
@@ -579,7 +730,7 @@ void main() {
         tableNumber: 1,
         match: Match(initialGames: [played, passed]),
       );
-      final read = QrPayload.fromJsonString(payload.toJsonString())!;
+      final read = QrPayload.decode(payload.encode())!;
       expect(read.match.games.map((g) => g.deal), [null, null]);
     });
 
@@ -610,6 +761,63 @@ void main() {
       final passed = Game.passedOut(board: Board.auto(4), hcp: 23);
       expect(passed.withDeal(deal).isPassedOut, isTrue);
       expect(passed.withDeal(deal).withDeal(null).toJson(), passed.toJson());
+    });
+  });
+
+  group('PBN файл', () {
+    const a =
+        'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3';
+    const b =
+        'E:QJT5432.T.6.QJ82 .J97543.K7532.94 87.A62.QJT4.AT75 AK96.KQ8.A98.K63';
+
+    test('чете бордовете и пропуска останалото', () {
+      final r = parsePbn('''
+% PBN 2.1
+[Event "Клубен турнир"]
+[Board "1"]
+[Dealer "N"]
+[Vulnerable "None"]
+[Deal "$a"]
+[Result ""]
+{коментар}
+
+[Board "2"]\r
+[Deal "$b"]\r
+''');
+      expect(r.deals, {1: Deal.tryParse(a), 2: Deal.tryParse(b)});
+      expect(r.invalid, isEmpty);
+      expect(r.repeated, isEmpty);
+    });
+
+    test('Deal може да е преди Board', () {
+      final r = parsePbn(
+        '[Deal "$a"]\n[Board "4"]\n\n[Deal "$b"]\n[Board "5"]',
+      );
+      expect(r.deals, {4: Deal.tryParse(a), 5: Deal.tryParse(b)});
+    });
+
+    test('непълни и повторени бордове се съобщават', () {
+      final r = parsePbn('''
+[Board "1"]
+[Deal "$a"]
+[Board "1"]
+[Deal "$a"]
+[Board "2"]
+[Deal "N:QJ6.K652.J85.T98 - - -"]
+[Board "3"]
+[Deal "$a"]
+[Board "3"]
+[Deal "$b"]
+''');
+      expect(r.deals.keys, [1, 3]);
+      expect(r.deals[3], Deal.tryParse(a));
+      expect(r.invalid, {2});
+      expect(r.repeated, {3});
+    });
+
+    test('чужд файл → нищо', () {
+      expect(parsePbn('някакъв текст').deals, isEmpty);
+      expect(parsePbn('').deals, isEmpty);
     });
   });
 
