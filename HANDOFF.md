@@ -5,8 +5,9 @@
 ## Първо прочети това
 
 - Всичко описано тук е в клон `main`. Дали е качено в GitHub (`NikiKonstantinov04/score_sheet`), се вижда с `git status -sb`.
-- Windows build от 26.12.2026, 12:32 съдържа всичко описано тук. За Android няма нова компилация с поправките на полето за HCP.
-- Последна проверка: `flutter analyze` без забележки, `flutter test` – 66 от 66 минават.
+- Release build за Windows и APK за Android от 26.12.2026 (след 13:20) съдържат всичко описано тук.
+- Последна проверка: `flutter analyze` без забележки, `flutter test` – 81 от 81 минават.
+- Double dummy анализът е проверен на Windows. На истински Android телефон още не е пускан.
 - На Windows потребителят потвърди, че числото в полето за HCP вече се вижда цяло. Останалото е проверено само с тестове, не на истински телефон или прозорец на Windows.
 
 ## Договорки с потребителя
@@ -25,6 +26,7 @@
 | `lib/models/game.dart` | Едно раздаване и точките му; `Game.passedOut` е борд с четири паса |
 | `lib/models/board.dart` | Дилър и зона по номера на борда |
 | `lib/models/bid.dart` | Анонси; `analyzeBidding` вади договора и декларанта |
+| `lib/models/deal.dart` | Разпределението на 52-те карти, пази се като PBN текст |
 | `lib/models/match.dart` | Списък с бордове за една маса |
 | `lib/scoring/scoring.dart` | IMP таблица, отборно (`TeamMatch`), обща обвивка (`MatchScoring`) |
 | `lib/scoring/kare.dart` | Задължения по HCP и зона (`getCommitment`, `calculateKare`) |
@@ -32,11 +34,15 @@
 | `lib/screens/match_screen.dart` | Списък с бордове, автоматичен запис, QR, „Върни“; тук е и `askMatchName` |
 | `lib/screens/game_input_screen.dart` | Въвеждане и редакция на борд |
 | `lib/screens/bidding_input_screen.dart` | Въвеждане на анонси |
+| `lib/screens/deal_input_screen.dart` | Въвеждане на картите |
 | `lib/screens/results_screen.dart` | Резултати и копиране като текст |
 | `lib/screens/load_match_screen.dart` | Запазени мачове: отваряне, преименуване, изтриване |
 | `lib/screens/qr_scan_screen.dart` | Сканиране на QR |
 | `lib/services/storage_service.dart` | Запис в shared_preferences, ключове `match_<id>` |
 | `lib/services/qr_service.dart` | Данните в QR кода (без анонсите) |
+| `lib/services/double_dummy.dart` | Double dummy анализ в отделен isolate |
+| `lib/widgets/deal_card.dart` | Карта „Разпределение“: таблица, par и сравнение |
+| `packages/dds/` | C++ solver DDS 2.9.0 и връзката с Dart (виж `README.md` там) |
 | `lib/widgets/discard_guard.dart` | Въпрос преди излизане с незаписани промени |
 | `lib/widgets/game_colors.dart` | Цветове за резултат, масти, X и XX в светла и тъмна тема |
 | `lib/widgets/score_side.dart` | Голямото число в общия резултат (мач и резултати) |
@@ -44,7 +50,7 @@
 
 `lib/widgets/contract_selector.dart`, `game_card.dart` и `score_table.dart` са празни файлове.
 
-Тестове: `scoring_test.dart` (модели и точкуване), `game_input_test.dart` (формата за борд), `match_flow_test.dart` (запис, „Върни“, преименуване), `keys_and_results_test.dart` (клавиши, общ резултат, зона), `widget_test.dart` (общи и експорт).
+Тестове: `scoring_test.dart` (модели и точкуване), `game_input_test.dart` (формата за борд), `match_flow_test.dart` (запис, „Върни“, преименуване), `keys_and_results_test.dart` (клавиши, общ резултат, зона), `widget_test.dart` (общи и експорт), `deal_test.dart` (карти и double dummy). `packages/dds/test` се пуска отделно с `dart test` от `packages/dds`.
 
 ## Направено
 
@@ -73,6 +79,12 @@
 - `8bdeda4` – двуцифрените числа в полето за HCP не се режат. Проверката е в `widget_test.dart`.
 - Commit-ът след `8bdeda4`: по 8 px между полето за HCP и бутоните „−“ и „+“. Редът „Взети взятки“ е разширен със същото, за да са подравнени бутоните.
 
+Double dummy анализ:
+- Картите са незадължителни: 39 докосвания, четвъртата ръка се попълва сама. Картата е под „Резултат“, за да не избутва задължителното поле за HCP на телефон.
+- При отборно картите на един борд са общи за двете маси на устройството. В QR кода ги няма.
+- DDS е сверен със 100 еталонни раздавания: 100 верни. На този компютър медианата е 175 ms, най-бавното 1,3 s, а паметта около 225 MB.
+- Версията за web вече не се очаква да се компилира, защото `dart:ffi` не работи там.
+
 ## Проблеми, на които попаднахме
 
 | Проблем | Причина и решение |
@@ -90,6 +102,10 @@
 | Тест за изглед минава, а в приложението е счупено | `game_input_test.dart` ползва `MaterialApp` без темата на приложението. Размери и отстъпи се проверяват през `BridgeScoreApp`, както в `widget_test.dart` |
 | Коя версия е пусната на Windows | Гледай датата на `build/windows/x64/runner/Release/data/app.so`. Датата на `score_sheet.exe` не се сменя при промени само в Dart кода. Преди build приложението трябва да е затворено |
 | Различни краища на редовете | Част от файловете са с CRLF, други с LF. Скрипт за редакция трябва да пази краищата, иначе diff-ът става огромен |
+| Android build: `Unable to establish loopback connection` | Java не може да ползва временната папка заради кирилицата в пътя. Преди build задай `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/Windows/Temp`. Случи се при build от Claude Code |
+| DDS и Android | Оригиналният код чете паметта през командите `free` и `awk`. Сменено е със `sysconf` в `System.cpp` |
+| Липсваща функция в Android библиотеката | `libbridge_dds.so` не беше свързана с `libm`, а build-ът минаваше без грешка. В `hook/build.dart` са добавени `libm` и `--no-undefined`, който спира build-а при такъв проблем |
+| Версията на `native_toolchain_c` | Заключена е на 0.19.2. По-новите искат `code_assets` 2.x, а Flutter 3.47 ползва 1.2.1 |
 | Форматиране | Hook-ът форматира само след редакция с инструментите. След промяна със скрипт пусни `dart format` ръчно |
 | `flutter test` понякога стартира бавно | Пускай `flutter analyze` и тестовете едновременно |
 
@@ -102,6 +118,7 @@
 
 ## Проверка на телефон и Windows
 
+- Карти: въвеждане на цяло раздаване на телефон, колко време отнема анализът и дали приложението остава стабилно.
 - Каре: борд без HCP не се записва, 34 се пише директно, „Всички пас“ се записва. Двуцифреното HCP се вижда цяло и на телефон.
 - „Запази и следващ борд“ няколко пъти подред, с прескочен вече игран борд.
 - „Назад“ с промени и без промени, в борда и в анонсите.

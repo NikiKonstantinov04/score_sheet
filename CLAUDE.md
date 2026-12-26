@@ -17,6 +17,7 @@ Flutter приложение за записване на резултати о�
 
 ## Структура
 - `lib/models/` – `Board` (зона и дилър от номера, цикъл от 16), `Contract`, `Game` (точкуване на раздаване в `_calculateScore`), `Match`, `Bid` (анонси).
+- `packages/dds/` – double dummy solver DDS 2.9.0 (C++, `dart:ffi`), компилира се от `hook/build.dart`. Кодът в `third_party/` не се форматира и не се променя без нужда.
 - `lib/scoring/scoring.dart` – `scoreToImps`, `TeamMatch` (отборно), `MatchScoring` (обвивка за двата режима).
 - `lib/scoring/kare.dart` – таблиците със задължения по HCP и уязвимост, `calculateKare`.
 - `lib/screens/` – екрани; `lib/services/` – `StorageService` (shared_preferences), `QrService`, `ThemeService`.

@@ -34,6 +34,9 @@ dependencies:
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.0.1
   permission_handler: ^11.3.0
+  # Double dummy solver (C++), виж packages/dds/README.md
+  dds:
+    path: packages/dds
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^2.0.0

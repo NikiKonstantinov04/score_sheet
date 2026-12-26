@@ -2,6 +2,7 @@ import 'enums.dart';
 import 'board.dart';
 import 'contract.dart';
 import 'bid.dart';
+import 'deal.dart';
 
 /// Игра (раздаване) – съдържа борд, договор, декларант и брой взети взятки.
 class Game {
@@ -11,6 +12,7 @@ class Game {
   final int tricksWon;
   final int? hcp; // оньорни точки на линията (само за каре)
   final List<Bid> bidding;
+  final Deal? deal; // картите, ако са въведени за double dummy анализ
 
   Game({
     required this.board,
@@ -19,6 +21,7 @@ class Game {
     required this.tricksWon,
     this.hcp,
     this.bidding = const [],
+    this.deal,
   }) {
     if (tricksWon < 0 || tricksWon > 13) {
       throw ArgumentError('Броят взети взятки трябва да е между 0 и 13.');
@@ -26,10 +29,27 @@ class Game {
   }
 
   /// Борд с четири паса – без договор и декларант, 0 точки.
-  Game.passedOut({required this.board, this.hcp, this.bidding = const []})
-    : contract = null,
-      declarer = null,
-      tricksWon = 0;
+  Game.passedOut({
+    required this.board,
+    this.hcp,
+    this.bidding = const [],
+    this.deal,
+  }) : contract = null,
+       declarer = null,
+       tricksWon = 0;
+
+  /// Същата игра с други карти.
+  Game withDeal(Deal? deal) => isPassedOut
+      ? Game.passedOut(board: board, hcp: hcp, bidding: bidding, deal: deal)
+      : Game(
+          board: board,
+          contract: contract!,
+          declarer: declarer!,
+          tricksWon: tricksWon,
+          hcp: hcp,
+          bidding: bidding,
+          deal: deal,
+        );
 
   /// Всички са казали пас.
   bool get isPassedOut => contract == null;
@@ -205,6 +225,7 @@ class Game {
     'hcp': hcp,
     if (bidding.isNotEmpty)
       'bidding': bidding.map((b) => b.toJson()).toList(),
+    if (deal != null) 'deal': deal!.toPbn(),
   };
 
   factory Game.fromJson(Map<String, dynamic> json) {
@@ -213,10 +234,16 @@ class Game {
     final bidding = (json['bidding'] as List<dynamic>? ?? [])
         .map((b) => Bid.fromJson(b as Map<String, dynamic>))
         .toList();
+    final deal = Deal.tryParse(json['deal']);
 
     // Старите записи нямат това поле – те винаги имат договор.
     if (json['passedOut'] as bool? ?? false) {
-      return Game.passedOut(board: board, hcp: hcp, bidding: bidding);
+      return Game.passedOut(
+        board: board,
+        hcp: hcp,
+        bidding: bidding,
+        deal: deal,
+      );
     }
 
     return Game(
@@ -226,6 +253,7 @@ class Game {
       tricksWon: json['tricksWon'] as int,
       hcp: hcp,
       bidding: bidding,
+      deal: deal,
     );
   }
 }

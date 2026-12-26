@@ -3,6 +3,7 @@ import 'package:score_sheet/models/bid.dart';
 import 'package:score_sheet/models/match.dart';
 import 'package:score_sheet/models/board.dart';
 import 'package:score_sheet/models/contract.dart';
+import 'package:score_sheet/models/deal.dart';
 import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
 import 'package:score_sheet/scoring/scoring.dart';
@@ -527,6 +528,88 @@ void main() {
       });
       expect(g.isPassedOut, isFalse);
       expect(g.score, 400);
+    });
+  });
+
+  group('Разпределение', () {
+    const pbn =
+        'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3';
+
+    test('чете и записва PBN', () {
+      final deal = Deal.tryParse(pbn)!;
+      expect(deal.owners[Deal.cardIndex(Suit.spade, 12)], Direction.west);
+      expect(deal.owners[Deal.cardIndex(Suit.heart, 11)], Direction.north);
+      expect(deal.owners[Deal.cardIndex(Suit.diamond, 12)], Direction.east);
+      expect(deal.owners[Deal.cardIndex(Suit.club, 0)], Direction.south);
+      expect(deal.toPbn(), pbn);
+      expect(Deal.tryParse(deal.toPbn()), deal);
+    });
+
+    test('повредено разпределение → null', () {
+      for (final bad in [
+        null,
+        5,
+        '',
+        'N:',
+        pbn.replaceFirst('N:', 'E:'),
+        pbn.replaceFirst('QJ6', 'QJ'), // липсва карта
+        pbn.replaceFirst('QJ6', 'QJ8'), // повторена карта
+        pbn.replaceFirst('QJ6', 'QJ1'), // няма такъв ранг
+        // 14 карти в N и 12 в E
+        pbn.replaceFirst('QJ6', 'QJ86').replaceFirst('873', '73'),
+      ]) {
+        expect(Deal.tryParse(bad), isNull, reason: '$bad');
+      }
+    });
+
+    test('записва се с играта, но не и в QR', () {
+      final deal = Deal.tryParse(pbn)!;
+      final played = Game(
+        board: Board.auto(1),
+        contract: Contract(level: 2, suit: Suit.spade),
+        declarer: Direction.west,
+        tricksWon: 8,
+        deal: deal,
+      );
+      final passed = Game.passedOut(board: Board.auto(2), hcp: 20, deal: deal);
+      expect(Game.fromJson(played.toJson()).deal, deal);
+      expect(Game.fromJson(passed.toJson()).deal, deal);
+
+      final payload = QrPayload(
+        tableNumber: 1,
+        match: Match(initialGames: [played, passed]),
+      );
+      final read = QrPayload.fromJsonString(payload.toJsonString())!;
+      expect(read.match.games.map((g) => g.deal), [null, null]);
+    });
+
+    test('стар или повреден запис се чете без карти', () {
+      final json = Game(
+        board: Board.auto(1),
+        contract: Contract(level: 1, suit: Suit.club),
+        declarer: Direction.north,
+        tricksWon: 7,
+      ).toJson();
+      expect(json.containsKey('deal'), isFalse);
+      expect(Game.fromJson(json).deal, isNull);
+      expect(Game.fromJson({...json, 'deal': 'N:боклук'}).score, 70);
+    });
+
+    test('withDeal пази останалото', () {
+      final deal = Deal.tryParse(pbn)!;
+      final game = Game(
+        board: Board.auto(4),
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.south,
+        tricksWon: 9,
+        hcp: 23,
+        bidding: const [Bid.pass()],
+      );
+      final json = game.withDeal(deal).toJson()..remove('deal');
+      expect(json, game.toJson());
+      final passed = Game.passedOut(board: Board.auto(4), hcp: 23);
+      expect(passed.withDeal(deal).isPassedOut, isTrue);
+      expect(passed.withDeal(deal).withDeal(null).toJson(), passed.toJson());
     });
   });
 

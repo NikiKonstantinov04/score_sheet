@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../scoring/kare.dart';
 import '../scoring/scoring.dart';
+import '../widgets/deal_card.dart';
 import '../widgets/discard_guard.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/keys.dart';
 import 'bidding_input_screen.dart';
+import 'deal_input_screen.dart';
 
 /// Формуляр за въвеждане на нова игра.
 class GameInputScreen extends StatefulWidget {
@@ -22,6 +24,9 @@ class GameInputScreen extends StatefulWidget {
   /// Без него бутонът не се показва.
   final VoidCallback? onNext;
 
+  /// Картите на борда, ако са въведени на другата маса.
+  final Deal? Function(int boardNumber)? otherTableDeal;
+
   const GameInputScreen({
     super.key,
     this.usedBoardNumbers = const [],
@@ -29,6 +34,7 @@ class GameInputScreen extends StatefulWidget {
     this.existingGame,
     this.firstBoard = 1,
     this.onNext,
+    this.otherTableDeal,
   });
 
   @override
@@ -45,6 +51,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
   bool _redoubled = false;
   bool _passedOut = false; // четири паса – без договор
   List<Bid> _bidding = [];
+
+  Deal? _deal;
+  // false, ако картите са взети от другата маса и важат само за този борд.
+  bool _ownDeal = false;
 
   int _tricks = 7;
   // true, след като взятките са въведени ръчно – тогава не следват договора.
@@ -76,6 +86,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
       _hcp = game.hcp;
       _hcpController.text = _hcp?.toString() ?? '';
       _bidding = List.from(game.bidding);
+      _deal = game.deal;
+      _ownDeal = _deal != null;
     } else {
       int nextBoardNumber = widget.firstBoard;
       while (widget.usedBoardNumbers.contains(nextBoardNumber)) {
@@ -84,6 +96,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
       _currentBoard = Board.auto(nextBoardNumber);
       _tricks = 6 + _level;
     }
+    _deal ??= widget.otherTableDeal?.call(_currentBoard.number);
     _initial = _snapshot;
   }
 
@@ -101,6 +114,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
     _tricks,
     _hcpController.text,
     ..._bidding.map((b) => b.display),
+    _deal?.toPbn(),
   ].join('|');
 
   @override
@@ -258,7 +272,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
   Game? get _currentGame {
     final hcp = widget.showHcpField ? _hcp : null;
     if (_passedOut) {
-      return Game.passedOut(board: _currentBoard, hcp: hcp, bidding: _bidding);
+      return Game.passedOut(
+        board: _currentBoard,
+        hcp: hcp,
+        bidding: _bidding,
+        deal: _deal,
+      );
     }
     if (_suit == null) return null;
     return Game(
@@ -273,6 +292,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
       tricksWon: _tricks,
       bidding: _bidding,
       hcp: hcp,
+      deal: _deal,
     );
   }
 
@@ -316,6 +336,30 @@ class _GameInputScreenState extends State<GameInputScreen> {
       });
     }
   }
+
+  /// Отваря екрана за въвеждане на картите.
+  Future<void> _editDeal() async {
+    final result = await Navigator.of(context).push<({Deal? deal})>(
+      MaterialPageRoute(
+        builder: (context) => DealInputScreen(
+          boardNumber: _currentBoard.number,
+          initialDeal: _deal,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _deal = result.deal;
+      _ownDeal = true;
+    });
+  }
+
+  Widget _buildDealCard() => DealCard(
+    deal: _deal,
+    board: _currentBoard,
+    game: _currentGame,
+    onEdit: _editDeal,
+  );
 
   /// Модален прозорец за бърз и неограничен избор на борд
   void _showBoardPickerModal(BuildContext context) {
@@ -382,6 +426,15 @@ class _GameInputScreenState extends State<GameInputScreen> {
                                   setState(() {
                                     if (clearBidding) _bidding = [];
                                     _currentBoard = board;
+                                    final other = widget.otherTableDeal?.call(
+                                      boardNum,
+                                    );
+                                    if (other != null) {
+                                      _deal = other;
+                                      _ownDeal = false;
+                                    } else if (!_ownDeal) {
+                                      _deal = null;
+                                    }
                                   });
                                   Navigator.pop(context);
                                   if (clearBidding) {
@@ -542,6 +595,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
         _buildBiddingCard(theme),
         const SizedBox(height: 12),
         _buildResultCard(theme),
+        const SizedBox(height: 12),
+        _buildDealCard(),
         const SizedBox(height: 16),
         _buildPreview(theme),
       ],
@@ -551,7 +606,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
   /// Landscape layout – 2 реда × 2 колони.
   /// Ред 1: Борд | Контракт
   /// Ред 2: Декларант + Анонси | Резултат
-  /// Отдолу: Preview
+  /// Отдолу: Разпределение и Preview
   Widget _buildLandscapeLayout(ThemeData theme) {
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -590,6 +645,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          _buildDealCard(),
           const SizedBox(height: 12),
           _buildPreview(theme),
         ],

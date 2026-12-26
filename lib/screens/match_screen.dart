@@ -108,6 +108,24 @@ class _MatchScreenState extends State<MatchScreen> {
     return _selectedTable == 1 ? _table1Match : _table2Match;
   }
 
+  /// Другата маса при отборно; null в каре.
+  Match? get _otherMatch => widget.mode == MatchMode.singleTable
+      ? null
+      : _selectedTable == 1
+      ? _table2Match
+      : _table1Match;
+
+  Deal? _otherTableDeal(int boardNumber) =>
+      _otherMatch?.getGameByBoardNumber(boardNumber)?.deal;
+
+  /// На двете маси се играят едни и същи карти – пазим ги еднакви.
+  void _shareDeal(Game game) {
+    final number = game.board.number;
+    final other = _otherMatch?.getGameByBoardNumber(number);
+    if (other == null || other.deal == game.deal) return;
+    _otherMatch!.replaceGame(number, other.withDeal(game.deal));
+  }
+
   String _getDeclarerLetter(Direction declarer) {
     switch (declarer) {
       case Direction.north:
@@ -178,6 +196,7 @@ class _MatchScreenState extends State<MatchScreen> {
           showHcpField: widget.mode == MatchMode.singleTable,
           firstBoard: firstBoard,
           onNext: () => next = true,
+          otherTableDeal: _otherTableDeal,
         ),
       ),
     );
@@ -185,6 +204,8 @@ class _MatchScreenState extends State<MatchScreen> {
     if (!mounted) return;
     if (newGame == null) return;
 
+    // Не е в _insertGame: „Върни“ не бива да пипа картите на другата маса.
+    _shareDeal(newGame);
     final saved = await _insertGame(currentMatch, newGame);
     if (saved && next && mounted) await _addGame(newGame.board.number + 1);
   }
@@ -306,6 +327,7 @@ class _MatchScreenState extends State<MatchScreen> {
           usedBoardNumbers: usedBoardNumbers,
           showHcpField: widget.mode == MatchMode.singleTable,
           existingGame: game,
+          otherTableDeal: _otherTableDeal,
         ),
       ),
     );
@@ -315,6 +337,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
     try {
       currentMatch.replaceGame(game.board.number, editedGame);
+      _shareDeal(editedGame);
       currentMatch.sortGames();
       setState(() {});
       await _autoSave();
