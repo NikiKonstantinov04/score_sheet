@@ -1103,7 +1103,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                           : null,
                     ),
                     SizedBox(
-                      width: 52,
+                      width: 68,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1164,8 +1164,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
                         icon: const Icon(Icons.remove),
                         onPressed: _hcp == 0 ? null : () => _changeHcp(-1),
                       ),
-                      SizedBox(
-                        width: 52,
+                      Container(
+                        width: 68,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: TextField(
                           controller: _hcpController,
                           focusNode: _hcpFocus,
