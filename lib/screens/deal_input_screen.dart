@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import '../widgets/card_grid.dart';
 import '../widgets/discard_guard.dart';
-import '../widgets/game_colors.dart';
 import '../widgets/keys.dart';
 
 /// Въвеждане на картите: избира се ръка и се докосват картите ѝ.
@@ -24,7 +24,6 @@ class DealInputScreen extends StatefulWidget {
 
 class _DealInputScreenState extends State<DealInputScreen> {
   static const _letters = ['N', 'E', 'S', 'W'];
-  static const _suits = [Suit.spade, Suit.heart, Suit.diamond, Suit.club];
 
   late List<Direction?> _owners = List.of(
     widget.initialDeal?.owners ?? List.filled(52, null),
@@ -128,14 +127,7 @@ class _DealInputScreenState extends State<DealInputScreen> {
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => Column(
-                        children: [
-                          for (final suit in _suits)
-                            _buildSuit(suit, constraints.maxWidth),
-                        ],
-                      ),
-                    ),
+                    child: CardGrid(buildCard: _buildCard),
                   ),
                 ),
               ],
@@ -156,40 +148,6 @@ class _DealInputScreenState extends State<DealInputScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildSuit(Suit suit, double width) {
-    const symbolWidth = 28.0;
-    // На телефон боята е на два реда, за да се уцелват картите с пръст.
-    final perRow = width >= 600 ? 13 : 7;
-    final cardWidth = ((width - symbolWidth) / perRow).floorToDouble();
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          SizedBox(
-            width: symbolWidth,
-            child: Text(
-              suit.symbol,
-              style: TextStyle(fontSize: 22, color: suitColor(context, suit)),
-            ),
-          ),
-          Expanded(
-            child: Wrap(
-              children: [
-                for (var rank = 12; rank >= 0; rank--)
-                  SizedBox(
-                    width: cardWidth,
-                    height: 44,
-                    child: _buildCard(suit, rank),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

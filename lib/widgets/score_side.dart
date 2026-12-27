@@ -6,8 +6,14 @@ import 'game_colors.dart';
 class ScoreSide extends StatelessWidget {
   final String label;
   final int value;
+  final double? victoryPoints; // само в отборно
 
-  const ScoreSide({super.key, required this.label, required this.value});
+  const ScoreSide({
+    super.key,
+    required this.label,
+    required this.value,
+    this.victoryPoints,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +39,13 @@ class ScoreSide extends StatelessWidget {
             ),
           ),
         ),
+        if (victoryPoints != null)
+          Text(
+            '${victoryPoints!.toStringAsFixed(2)} VP',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
       ],
     );
   }

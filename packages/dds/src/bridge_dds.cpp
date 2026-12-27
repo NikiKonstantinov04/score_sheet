@@ -11,6 +11,13 @@ namespace {
 std::mutex dds_mutex;
 bool dds_ready = false;
 
+// Извиква се при заключен dds_mutex.
+void prepare_dds() {
+  if (dds_ready) return;
+  SetResources(DDS_MAX_MEMORY_MB, DDS_MAX_THREADS);
+  dds_ready = true;
+}
+
 }  // namespace
 
 // deal: PBN, напр. "N:QJ6.K652.J85.T98 ...".
@@ -30,10 +37,7 @@ EXTERN_C DLLEXPORT int bridge_dds_analyse(
   std::strcpy(pbn.cards, deal);
 
   std::lock_guard<std::mutex> lock(dds_mutex);
-  if (!dds_ready) {
-    SetResources(DDS_MAX_MEMORY_MB, DDS_MAX_THREADS);
-    dds_ready = true;
-  }
+  prepare_dds();
 
   ddTableResults table;
   int code = CalcDDtablePBN(pbn, &table);
@@ -55,6 +59,39 @@ EXTERN_C DLLEXPORT int bridge_dds_analyse(
     *out++ = c.level;
     *out++ = c.denom;
     *out++ = c.seats;
+  }
+  return RETURN_NO_FAULT;
+}
+
+// Взятките на защитата след всяка възможна атака.
+// trump: 0 = S, 1 = H, 2 = D, 3 = C, 4 = NT.
+// first: ръката, която играе първа: 0 = N, 1 = E, 2 = S, 3 = W.
+// out (52 числа): [цвят * 13 + ранг], цвят = S, H, D, C, ранг 0 = двойка;
+//   -1 за карта, която не е в тази ръка.
+// Връща 1 при успех, иначе код за грешка на DDS.
+EXTERN_C DLLEXPORT int bridge_dds_leads(
+    const char* deal, int trump, int first, int* out) {
+  dealPBN pbn = {};
+  if (std::strlen(deal) >= sizeof(pbn.remainCards)) return RETURN_PBN_FAULT;
+  std::strcpy(pbn.remainCards, deal);
+  pbn.trump = trump;
+  pbn.first = first;
+
+  std::lock_guard<std::mutex> lock(dds_mutex);
+  prepare_dds();
+
+  futureTricks result;
+  // target -1 и solutions 3: точният брой взятки за всяка карта.
+  const int code = SolveBoardPBN(pbn, -1, 3, 1, &result, 0);
+  if (code != RETURN_NO_FAULT) return code;
+
+  for (int i = 0; i < 52; i++) out[i] = -1;
+  for (int i = 0; i < result.cards; i++) {
+    int* suit = out + result.suit[i] * 13;
+    suit[result.rank[i] - 2] = result.score[i];
+    // Поредните карти са дадени само веднъж, останалите са в equals.
+    for (int rank = 2; rank <= 14; rank++)
+      if (result.equals[i] & (1 << rank)) suit[rank - 2] = result.score[i];
   }
   return RETURN_NO_FAULT;
 }

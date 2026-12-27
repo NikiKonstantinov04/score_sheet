@@ -8,7 +8,9 @@ import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/pbn.dart';
 import '../services/storage_service.dart';
+import '../widgets/deal_card.dart';
 import '../widgets/game_colors.dart';
+import '../widgets/missing_boards.dart';
 import '../widgets/score_side.dart';
 import 'game_input_screen.dart';
 import 'results_screen.dart';
@@ -195,13 +197,6 @@ class _MatchScreenState extends State<MatchScreen> {
 
   /// Показва какво има във файла и какво ще се промени.
   Future<bool> _confirmImport(PbnImport import) async {
-    String list(Iterable<int> boards) {
-      const shown = 60;
-      final sorted = boards.toList()..sort();
-      final more = sorted.length - shown;
-      return '${sorted.take(shown).join(', ')}${more > 0 ? ' и още $more' : ''}';
-    }
-
     final deals = import.deals;
     final replaced = deals.keys.where((n) {
       final known = _knownDeal(n);
@@ -223,17 +218,17 @@ class _MatchScreenState extends State<MatchScreen> {
           child: Text(
             [
               'Раздавания във файла: ${deals.length} '
-                  '(бордове ${list(deals.keys)}).',
+                  '(бордове ${boardListText(deals.keys)}).',
               if (replaced.isNotEmpty)
-                'Ще се заменят различни карти в бордове ${list(replaced)}.',
+                'Ще се заменят различни карти в бордове ${boardListText(replaced)}.',
               if (otherHcp.isNotEmpty)
                 'Записаното HCP не съвпада с картите в бордове '
-                    '${list(otherHcp)}. То няма да се промени.',
+                    '${boardListText(otherHcp)}. То няма да се промени.',
               if (import.invalid.isNotEmpty)
-                'Пропуснати с непълни карти или грешен номер: ${list(import.invalid)}.',
+                'Пропуснати с непълни карти или грешен номер: ${boardListText(import.invalid)}.',
               if (import.repeated.isNotEmpty)
                 'Срещат се с различни карти, взети са първите: '
-                    '${list(import.repeated)}.',
+                    '${boardListText(import.repeated)}.',
             ].join('\n\n'),
           ),
         ),
@@ -447,6 +442,35 @@ class _MatchScreenState extends State<MatchScreen> {
           table1: _table1Match,
           table2: _table2Match,
         ),
+      ),
+    );
+  }
+
+  /// Картите и double dummy анализът на изигран борд.
+  void _showHand(Game game, Deal deal) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        // Тесни полета, за да се събере диаграмата на телефон.
+        insetPadding: const EdgeInsets.all(16),
+        contentPadding: const EdgeInsets.all(8),
+        scrollable: true,
+        title: Text('Борд ${game.board.number}'),
+        content: SizedBox(
+          width: 420,
+          child: DealCard(
+            deal: deal,
+            board: game.board,
+            game: game,
+            onEdit: null,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Затвори'),
+          ),
+        ],
       ),
     );
   }
@@ -782,20 +806,43 @@ class _MatchScreenState extends State<MatchScreen> {
       );
     }
 
-    final imps = isKare
-        ? MatchScoring.single(_singleMatch!).getTotalImps(perspectiveNS: true)
-        : TeamMatch(
-            table1: _table1Match!,
-            table2: _table2Match!,
-          ).getTotalImpsForTeamA();
-    return Row(
+    final team = isKare
+        ? null
+        : TeamMatch(table1: _table1Match!, table2: _table2Match!);
+    final imps =
+        team?.getTotalImpsForTeamA() ??
+        MatchScoring.single(_singleMatch!).getTotalImps(perspectiveNS: true);
+    final points = team?.victoryPointsByTeam;
+    final missing = team == null ? null : missingBoardsText(team);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: ScoreSide(label: isKare ? 'NS' : 'Отбор A', value: imps),
+        Row(
+          children: [
+            Expanded(
+              child: ScoreSide(
+                label: isKare ? 'NS' : 'Отбор A',
+                value: imps,
+                victoryPoints: points?.teamA,
+              ),
+            ),
+            Expanded(
+              child: ScoreSide(
+                label: isKare ? 'EW' : 'Отбор B',
+                value: -imps,
+                victoryPoints: points?.teamB,
+              ),
+            ),
+          ],
         ),
-        Expanded(
-          child: ScoreSide(label: isKare ? 'EW' : 'Отбор B', value: -imps),
-        ),
+        if (missing != null)
+          Text(
+            missing,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.error,
+            ),
+          ),
       ],
     );
   }
@@ -1008,6 +1055,7 @@ class _MatchScreenState extends State<MatchScreen> {
               ? positiveColor(context)
               : negativeColor(context);
           final contract = game.contract; // null при четири паса
+          final deal = _knownDeal(game.board.number);
 
           return Dismissible(
             key: Key('game_${game.board.number}'),
@@ -1106,11 +1154,22 @@ class _MatchScreenState extends State<MatchScreen> {
                     ],
                   ],
                 ),
-                subtitle: Text(
-                  '${game.isPassedOut ? '' : 'Взети: ${game.tricksWon} взятки • '}'
-                  '${isKare ? 'NS ${nsScore >= 0 ? "+$nsScore" : nsScore} т. • ' : ''}'
-                  'Зона: ${game.board.zone.bgName}',
-                  style: theme.textTheme.bodySmall,
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${game.isPassedOut ? '' : 'Взети: ${game.tricksWon} взятки • '}'
+                      '${isKare ? 'NS ${nsScore >= 0 ? "+$nsScore" : nsScore} т. • ' : ''}'
+                      'Зона: ${game.board.zone.bgName}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    if (deal != null)
+                      OutlinedButton.icon(
+                        onPressed: () => _showHand(game, deal),
+                        icon: const Icon(Icons.style_outlined, size: 18),
+                        label: const Text('Hand'),
+                      ),
+                  ],
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1246,8 +1305,9 @@ class _MatchScreenState extends State<MatchScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            _buildSummary(theme),
-            const Spacer(),
+            // На нисък екран липсващите бордове може да не се съберат.
+            Expanded(child: SingleChildScrollView(child: _buildSummary(theme))),
+            const SizedBox(height: 8),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),

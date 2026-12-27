@@ -13,6 +13,7 @@ class Game {
   final int? hcp; // оньорни точки на линията (само за каре)
   final List<Bid> bidding;
   final Deal? deal; // картите, ако са въведени за double dummy анализ
+  final int? lead; // атаката като Deal.cardIndex, ако е въведена
 
   Game({
     required this.board,
@@ -22,6 +23,7 @@ class Game {
     this.hcp,
     this.bidding = const [],
     this.deal,
+    this.lead,
   }) {
     if (tricksWon < 0 || tricksWon > 13) {
       throw ArgumentError('Броят взети взятки трябва да е между 0 и 13.');
@@ -36,6 +38,7 @@ class Game {
     this.deal,
   }) : contract = null,
        declarer = null,
+       lead = null,
        tricksWon = 0;
 
   /// Същата игра с други карти.
@@ -49,7 +52,12 @@ class Game {
           hcp: hcp,
           bidding: bidding,
           deal: deal,
+          lead: lead,
         );
+
+  /// Кой атакува – играчът отляво на [declarer].
+  static Direction leaderFor(Direction declarer) =>
+      Direction.values[(declarer.index + 1) % 4];
 
   /// Всички са казали пас.
   bool get isPassedOut => contract == null;
@@ -59,8 +67,7 @@ class Game {
   int get score => _calculateScore();
 
   /// Резултатът от гледна точка на NS.
-  int get nsScore =>
-      declarer == Direction.north || declarer == Direction.south
+  int get nsScore => declarer == Direction.north || declarer == Direction.south
       ? score
       : -score;
 
@@ -79,7 +86,13 @@ class Game {
 
     if (tricksDifference >= 0) {
       // Изпълнен договор
-      return _scoreMadeContract(level, suit, doubled, redoubled, tricksDifference);
+      return _scoreMadeContract(
+        level,
+        suit,
+        doubled,
+        redoubled,
+        tricksDifference,
+      );
     } else {
       // Паднал договор (неизпълнен)
       return _scoreDefeatedContract(
@@ -93,12 +106,12 @@ class Game {
 
   /// Изчислява резултата при изпълнен договор.
   int _scoreMadeContract(
-      int level,
-      Suit suit,
-      bool doubled,
-      bool redoubled,
-      int overtricks,
-      ) {
+    int level,
+    Suit suit,
+    bool doubled,
+    bool redoubled,
+    int overtricks,
+  ) {
     // Базова точкова стойност за всяка взятка от нивото.
     int basePointsPerTrick;
     switch (suit) {
@@ -111,7 +124,7 @@ class Game {
         basePointsPerTrick = 30;
         break;
       case Suit.noTrump:
-      // Първа взятка 40, следващите 30
+        // Първа взятка 40, следващите 30
         basePointsPerTrick = 30; // ще коригираме за първата
         break;
     }
@@ -168,7 +181,11 @@ class Game {
       overtrickPoints = overtricks * basePointsPerTrick;
     }
 
-    return contractPoints + gameBonus + slamBonus + insultBonus + overtrickPoints;
+    return contractPoints +
+        gameBonus +
+        slamBonus +
+        insultBonus +
+        overtrickPoints;
   }
 
   /// Изчислява резултата при паднал договор (отрицателен за декларанта).
@@ -188,18 +205,20 @@ class Game {
     } else if (doubled) {
       // Контра
       penaltySteps = vulnerable
-          ? [200, 300, 300, 300]  // 1-ва=200, всяка следваща=300
+          ? [200, 300, 300, 300] // 1-ва=200, всяка следваща=300
           : [100, 200, 200, 300]; // 1-ва=100, 2-ра=200, 3-та=200, 4-та+=300
     } else {
       // Реконтра (удвоява контра)
       penaltySteps = vulnerable
-          ? [400, 600, 600, 600]  // 1-ва=400, всяка следваща=600
+          ? [400, 600, 600, 600] // 1-ва=400, всяка следваща=600
           : [200, 400, 400, 600];
     }
 
     int totalPenalty = 0;
     for (int i = 0; i < undertricks; i++) {
-      int stepIndex = i < 3 ? i : 3; // 0->1-ва, 1->2-ра, 2->3-та, 3->4-та и следващи
+      int stepIndex = i < 3
+          ? i
+          : 3; // 0->1-ва, 1->2-ра, 2->3-та, 3->4-та и следващи
       totalPenalty += penaltySteps[stepIndex];
     }
 
@@ -229,9 +248,9 @@ class Game {
       'tricksWon': tricksWon,
     },
     'hcp': hcp,
-    if (bidding.isNotEmpty)
-      'bidding': bidding.map((b) => b.toJson()).toList(),
+    if (bidding.isNotEmpty) 'bidding': bidding.map((b) => b.toJson()).toList(),
     if (deal != null) 'deal': deal!.toPbn(),
+    'lead': ?lead,
   };
 
   factory Game.fromJson(Map<String, dynamic> json) {
@@ -260,6 +279,11 @@ class Game {
       hcp: hcp,
       bidding: bidding,
       deal: deal,
+      // Старите записи нямат това поле; невъзможна карта се пропуска.
+      lead: switch (json['lead']) {
+        final int card when card >= 0 && card < 52 => card,
+        _ => null,
+      },
     );
   }
 }

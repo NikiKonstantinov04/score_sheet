@@ -655,6 +655,110 @@ void main() {
     });
   });
 
+  group('Победни точки (VP)', () {
+    // Официалната непрекъсната скала на WBF за 14 и 16 борда, от 0 IMP нагоре.
+    const official = {
+      14:
+          '10.00 10.33 10.66 10.97 11.28 11.58 11.87 12.16 12.44 12.71 12.97 '
+          '13.23 13.48 13.72 13.96 14.19 14.42 14.64 14.85 15.06 15.26 15.46 '
+          '15.66 15.85 16.03 16.21 16.38 16.55 16.72 16.88 17.04 17.19 17.34 '
+          '17.49 17.63 17.77 17.91 18.04 18.17 18.29 18.41 18.53 18.65 18.76 '
+          '18.87 18.98 19.08 19.18 19.28 19.38 19.47 19.56 19.65 19.74 19.83 '
+          '19.91 19.99 20.00',
+      16:
+          '10.00 10.31 10.61 10.91 11.20 11.48 11.76 12.03 12.29 12.55 12.80 '
+          '13.04 13.28 13.52 13.75 13.97 14.18 14.39 14.60 14.80 15.00 15.19 '
+          '15.38 15.56 15.74 15.92 16.09 16.26 16.42 16.58 16.73 16.88 17.03 '
+          '17.17 17.31 17.45 17.59 17.72 17.85 17.97 18.09 18.21 18.33 18.44 '
+          '18.55 18.66 18.77 18.87 18.97 19.07 19.16 19.25 19.34 19.43 19.52 '
+          '19.61 19.69 19.77 19.85 19.93 20.00',
+    };
+
+    test('съвпада с официалната таблица', () {
+      for (final MapEntry(key: boards, value: table) in official.entries) {
+        for (final (imps, vp) in table.split(' ').indexed) {
+          expect(
+            victoryPoints(imps, boards).toStringAsFixed(2),
+            vp,
+            reason: '$imps IMP, $boards борда',
+          );
+        }
+      }
+    });
+
+    test('двата отбора делят 20, а над границата е 20:0', () {
+      for (final boards in [1, 7, 24, 32, 128]) {
+        for (var imps = 0; imps <= 200; imps++) {
+          final a = victoryPoints(imps, boards);
+          expect(a, inInclusiveRange(10, 20));
+          expect(a + victoryPoints(-imps, boards), closeTo(20, 1e-9));
+        }
+        expect(victoryPoints(200, boards), 20);
+        expect(victoryPoints(-200, boards), 0);
+      }
+      expect(() => victoryPoints(0, 0), throwsArgumentError);
+    });
+
+    test('броят се само общите бордове', () {
+      Match table(Map<int, int> tricks) => Match(
+        initialGames: [
+          for (final MapEntry(:key, :value) in tricks.entries)
+            Game(
+              board: Board.auto(key),
+              contract: Contract(level: 4, suit: Suit.spade),
+              declarer: Direction.south,
+              tricksWon: value,
+            ),
+        ],
+      );
+      final match = TeamMatch(
+        table1: table({1: 10, 2: 10, 7: 10, 3: 10}),
+        table2: table({1: 9, 2: 10, 9: 10}),
+      );
+      expect(match.missingOnTable1, {9});
+      expect(match.missingOnTable2, {3, 7});
+      // Борд 1: 420 − (−50) = 470 → 10 IMP за два борда.
+      final points = match.victoryPointsByTeam!;
+      expect(points.teamA, victoryPoints(10, 2));
+      expect(points.teamB, victoryPoints(-10, 2));
+      expect(
+        TeamMatch(
+          table1: table({1: 10}),
+          table2: table({2: 10}),
+        ).victoryPointsByTeam,
+        isNull,
+      );
+    });
+  });
+
+  group('Атака', () {
+    Game game({int? lead}) => Game(
+      board: Board.auto(1),
+      contract: Contract(level: 4, suit: Suit.spade),
+      declarer: Direction.west,
+      tricksWon: 10,
+      lead: lead,
+    );
+
+    test('записва се и се чете', () {
+      final lead = Deal.cardIndex(Suit.heart, 8);
+      expect(Deal.cardText(lead), '♥10');
+      final back = Game.fromJson(game(lead: lead).toJson());
+      expect(back.lead, lead);
+      expect(back.withDeal(Deal.tryParse(_pbn)).lead, lead);
+      // Отляво на Запад е Север.
+      expect(Game.leaderFor(back.declarer!), Direction.north);
+    });
+
+    test('стар и повреден запис са без атака', () {
+      final json = game().toJson();
+      expect(json.containsKey('lead'), isFalse);
+      for (final bad in [null, -1, 52, 'K', 1.5]) {
+        expect(Game.fromJson({...json, 'lead': bad}).lead, isNull);
+      }
+    });
+  });
+
   group('Разпределение', () {
     const pbn =
         'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3';

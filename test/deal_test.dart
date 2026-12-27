@@ -455,6 +455,84 @@ void main() {
     }
   });
 
+  testWidgets('Атака: колко взятки подарява', (tester) async {
+    // Срещу 2♠ от Запад играе Север; възможните взятки са 8.
+    final leads = (await tester.runAsync(
+      () => analyseLead(deal1, Direction.west, Suit.spade),
+    ))!;
+    expect(leads.nonNulls, hasLength(13));
+    expect(leads, isNot(contains(7)));
+    for (final (lead, text) in [
+      (leads.indexOf(8), 'без загуба'),
+      (leads.indexOf(9), 'подарява 1 взятка'),
+      (deal1.owners.indexOf(Direction.east), 'не е в ръката на Север'),
+    ]) {
+      expect(lead, isNonNegative, reason: text);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DealCard(
+                deal: deal1,
+                board: Board.auto(1),
+                game: Game(
+                  board: Board.auto(1),
+                  contract: Contract(level: 2, suit: Suit.spade),
+                  declarer: Direction.west,
+                  tricksWon: 7,
+                  lead: lead,
+                ),
+                onEdit: null,
+              ),
+            ),
+          ),
+        ),
+      );
+      await waitForAnalysis(tester);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Атака ${Deal.cardText(lead)}: $text', findRichText: true),
+        findsOneWidget,
+      );
+    }
+  });
+
+  // 400, а не 360: с широкия тестов шрифт заглавието в резултатите не се събира.
+  for (final size in const [Size(400, 740), Size(740, 360)]) {
+    testWidgets('Отборно: липсващи бордове и VP при ${size.width}', (
+      tester,
+    ) async {
+      setSize(tester, size);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MatchScreen(
+            mode: MatchMode.teamMatch,
+            existingTable1: Match(
+              initialGames: [for (var i = 1; i <= 20; i++) game(i)],
+            ),
+            existingTable2: Match(initialGames: [game(1), game(30)]),
+            savedMatchId: '1',
+            savedMatchName: 'Отборен',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      const missing =
+          'Липсват на маса 1: 30\n'
+          'Липсват на маса 2: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 и още 7';
+      expect(find.text(missing), findsOneWidget);
+      expect(find.text('10.00 VP'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('РЕЗУЛТАТИ'));
+      await tester.pumpAndSettle();
+      expect(find.text(missing), findsOneWidget);
+      expect(find.text('10.00 VP'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   group('HCP от картите в каре', () {
     Future<void> open(WidgetTester tester, GameInputScreen screen) async {
       setSize(tester, const Size(1366, 1100));
@@ -465,15 +543,19 @@ void main() {
     String hcp(WidgetTester tester) =>
         tester.widget<TextField>(find.byType(TextField)).controller!.text;
 
-    testWidgets('попълва се и се сменя с борда', (tester) async {
+    testWidgets('друг борд: старото HCP не важи, новите карти са скрити', (
+      tester,
+    ) async {
       await open(
         tester,
         GameInputScreen(
           showHcpField: true,
+          existingGame: game(1),
           knownDeal: (board) => {1: deal1, 2: deal3}[board],
         ),
       );
       expect(hcp(tester), '19');
+      expect(find.byType(DealDiagram), findsOneWidget);
 
       Future<void> pickBoard(int number) async {
         await tester.tap(find.byIcon(Icons.edit_outlined).first);
@@ -485,11 +567,22 @@ void main() {
         await waitForAnalysis(tester);
       }
 
+      // Борд 2 още не е игран – картите и HCP не бива да се издават.
       await pickBoard(2);
-      expect(hcp(tester), '${deal3.nsHcp}');
-      // Борд 3 е без карти – старото HCP не важи за него.
+      expect(hcp(tester), isEmpty);
+      expect(find.byType(DealDiagram), findsNothing);
+      await tester.enterText(find.byType(TextField), '5');
+      await tester.pump();
+      expect(find.textContaining('По картите'), findsNothing);
+      await tester.enterText(find.byType(TextField), '');
+      // Борд 3 е без карти.
       await pickBoard(3);
       expect(hcp(tester), isEmpty);
+      expect(find.text('Въведете 0–40'), findsOneWidget);
+      // Обратно на записания борд.
+      await pickBoard(1);
+      expect(hcp(tester), '19');
+      expect(find.byType(DealDiagram), findsOneWidget);
     });
 
     testWidgets('записаното HCP не се сменя, само се показва разлика', (
@@ -562,16 +655,61 @@ void main() {
       expect(saved.games.single.hcp, 22);
       expect(saved.dealFor(2), deal3);
 
-      // Новият борд 2 идва с картите и HCP.
+      // Новият борд 2 не издава картите и HCP преди записа.
       await tester.pump(const Duration(seconds: 5)); // съобщението се скрива
       await tester.pumpAndSettle();
       await tester.tap(find.text('ДОБАВИ БОРД'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      await waitForAnalysis(tester);
       final field = tester.widget<TextField>(find.byType(TextField));
-      expect(field.controller!.text, '${deal3.nsHcp}');
-      expect(find.byType(DealDiagram), findsOneWidget);
+      expect(field.controller!.text, isEmpty);
+      expect(find.byType(DealDiagram), findsNothing);
+      await tester.tap(find.textContaining('Картите ще се покажат'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DealInputScreen), findsNothing);
+
+      // След записа HCP е от картите, а „Hand“ показва анализа.
+      await tester.tap(find.text('Всички пас'));
+      await tester.pump();
+      await tester.tap(find.text('ЗАПАЗИ РЕЗУЛТАТА'));
+      await tester.pumpAndSettle();
+      expect(match.getGameByBoardNumber(2)!.hcp, deal3.nsHcp);
+      expect(match.getGameByBoardNumber(2)!.deal, deal3);
+      await tester.tap(find.text('Hand').last);
+      await tester.pump();
+      await waitForAnalysis(tester);
+      final diagram = tester.widget<DealDiagram>(find.byType(DealDiagram));
+      expect(diagram.deal, deal3);
+      expect(diagram.result, isNotNull);
+    });
+
+    testWidgets('„Hand“ на телефон, само за бордове с карти', (tester) async {
+      setSize(tester, const Size(360, 740));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: kare(
+            Match(
+              initialGames: [
+                game(1, deal: deal1, hcp: 19),
+                game(3),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hand')); // само един
+      await tester.pump();
+      await waitForAnalysis(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('NS -110'), findsOneWidget);
+      expect(
+        find.text('Взети 7, възможни 8 (-1)', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Затвори'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DealDiagram), findsNothing);
     });
 
     testWidgets('отборно: и за двете маси', (tester) async {

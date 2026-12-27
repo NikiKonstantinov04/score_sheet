@@ -7,6 +7,7 @@ import '../scoring/kare.dart';
 import '../widgets/contract_text.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/match_analysis.dart';
+import '../widgets/missing_boards.dart';
 import '../widgets/score_side.dart';
 
 class ResultsScreen extends StatelessWidget {
@@ -187,6 +188,15 @@ class ResultsScreen extends StatelessWidget {
       buffer.writeln(
         'Общо IMP – Отбор A: ${_signed(teamA)}  |  Отбор B: ${_signed(-teamA)}',
       );
+      if (teamMatch.victoryPointsByTeam case final points?) {
+        buffer.writeln(
+          'VP – Отбор A: ${points.teamA.toStringAsFixed(2)}'
+          '  |  Отбор B: ${points.teamB.toStringAsFixed(2)}',
+        );
+      }
+      if (missingBoardsText(teamMatch) case final missing?) {
+        buffer.writeln(missing);
+      }
     }
 
     await Clipboard.setData(ClipboardData(text: buffer.toString()));
@@ -420,6 +430,8 @@ class ResultsScreen extends StatelessWidget {
           leftValue: teamA,
           rightLabel: 'Отбор B',
           rightValue: teamB,
+          points: teamMatch.victoryPointsByTeam,
+          note: missingBoardsText(teamMatch),
         ),
         const SizedBox(height: 24),
         Row(
@@ -637,6 +649,8 @@ class ResultsScreen extends StatelessWidget {
     required int leftValue,
     required String rightLabel,
     required int rightValue,
+    ({double teamA, double teamB})? points,
+    String? note,
   }) {
     final theme = Theme.of(context);
 
@@ -662,7 +676,11 @@ class ResultsScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Expanded(
-                child: ScoreSide(label: leftLabel, value: leftValue),
+                child: ScoreSide(
+                  label: leftLabel,
+                  value: leftValue,
+                  victoryPoints: points?.teamA,
+                ),
               ),
               Container(
                 width: 1,
@@ -670,10 +688,24 @@ class ResultsScreen extends StatelessWidget {
                 color: theme.colorScheme.outlineVariant,
               ),
               Expanded(
-                child: ScoreSide(label: rightLabel, value: rightValue),
+                child: ScoreSide(
+                  label: rightLabel,
+                  value: rightValue,
+                  victoryPoints: points?.teamB,
+                ),
               ),
             ],
           ),
+          if (note != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              note,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
         ],
       ),
     );

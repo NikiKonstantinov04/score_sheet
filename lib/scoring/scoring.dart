@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../models/models.dart';
 import 'kare.dart';
 
@@ -40,6 +42,30 @@ int scoreToImps(int score) {
     imps++;
   }
   return score.isNegative ? -imps : imps;
+}
+
+/// Победните точки (0–20) на отбор с разлика [imps] след [boards] борда по
+/// непрекъснатата скала на WBF. Другият отбор получава остатъка до 20.
+double victoryPoints(int imps, int boards) {
+  if (boards < 1) throw ArgumentError('Нужен е поне един борд.');
+  final margin = imps.abs();
+  final tau = (sqrt(5) - 1) / 2;
+  final blitz = 15 * sqrt(boards); // разликата за 20:0
+
+  // В стотни, за да е точно сравнението по-долу.
+  int raw(int m) => m >= blitz
+      ? 2000
+      : (1000 + 1000 * (1 - pow(tau, 3 * m / blitz)) / (1 - pow(tau, 3)))
+            .round();
+
+  // Всеки следващ IMP не бива да носи повече от предишния; където
+  // закръглянето го нарушава, официалната таблица е с 0,01 по-висока.
+  final points = [for (var m = 0; m <= blitz.ceil(); m++) raw(m)];
+  for (var m = points.length - 2; m > 0; m--) {
+    if (points[m + 1] - points[m] > points[m] - points[m - 1]) points[m]++;
+  }
+  final winner = points[min(margin, points.length - 1)];
+  return (imps < 0 ? 2000 - winner : winner) / 100;
 }
 
 /// Клас за отборен мач – съдържа два мача (по един на маса).
@@ -88,6 +114,25 @@ class TeamMatch {
       total += getBoardImpsForTeamA(n);
     }
     return total;
+  }
+
+  static Set<int> _numbers(Match match) => {
+    for (final game in match.games) game.board.number,
+  };
+
+  /// Бордове, изиграни само на другата маса – не влизат в общия IMP.
+  Set<int> get missingOnTable1 => _numbers(table2).difference(_numbers(table1));
+  Set<int> get missingOnTable2 => _numbers(table1).difference(_numbers(table2));
+
+  /// Победните точки на двата отбора; null, докато няма общ борд.
+  ({double teamA, double teamB})? get victoryPointsByTeam {
+    final boards = _numbers(table1).intersection(_numbers(table2)).length;
+    if (boards == 0) return null;
+    final imps = getTotalImpsForTeamA();
+    return (
+      teamA: victoryPoints(imps, boards),
+      teamB: victoryPoints(-imps, boards),
+    );
   }
 
   /// Общ IMP за отбор B (просто отрицателна стойност на отбор A).

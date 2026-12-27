@@ -12,7 +12,9 @@ class DealCard extends StatefulWidget {
 
   /// Въведеният договор и взетите взятки; null, ако още няма договор.
   final Game? game;
-  final VoidCallback onEdit;
+
+  /// null – картите само се гледат, а без [deal] са скрити до края на играта.
+  final VoidCallback? onEdit;
 
   const DealCard({
     super.key,
@@ -85,11 +87,12 @@ class _DealCardState extends State<DealCard>
                         ),
                       ),
                     ),
-                    Icon(
-                      Icons.edit_outlined,
-                      size: 20,
-                      color: theme.colorScheme.primary.withValues(alpha: 0.7),
-                    ),
+                    if (widget.onEdit != null)
+                      Icon(
+                        Icons.edit_outlined,
+                        size: 20,
+                        color: theme.colorScheme.primary.withValues(alpha: 0.7),
+                      ),
                   ],
                 ),
               ),
@@ -98,7 +101,9 @@ class _DealCardState extends State<DealCard>
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Text(
-                    'Натиснете, за да въведете картите за анализ',
+                    widget.onEdit == null
+                        ? 'Картите ще се покажат, след като запишете резултата'
+                        : 'Натиснете, за да въведете картите за анализ',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -127,6 +132,20 @@ class _DealCardState extends State<DealCard>
                             !game.isPassedOut) ...[
                           const SizedBox(height: 12),
                           _buildComparison(result, game),
+                          if (game.lead != null)
+                            _LeadComparison(
+                              key: ValueKey((
+                                widget.deal!.toPbn(),
+                                game.declarer,
+                                game.contract!.suit,
+                              )),
+                              deal: widget.deal!,
+                              game: game,
+                              possible: result.tricks(
+                                game.declarer!,
+                                game.contract!.suit,
+                              ),
+                            ),
                         ],
                       ],
                     );
@@ -160,4 +179,70 @@ class _DealCardState extends State<DealCard>
       ),
     );
   }
+}
+
+/// Дали атаката е подарила взятки на декларанта.
+/// Друго раздаване, декларант или коз искат нов ключ.
+class _LeadComparison extends StatefulWidget {
+  final Deal deal;
+  final Game game;
+  final int possible; // взятките на декларанта при най-добра атака
+
+  const _LeadComparison({
+    super.key,
+    required this.deal,
+    required this.game,
+    required this.possible,
+  });
+
+  @override
+  State<_LeadComparison> createState() => _LeadComparisonState();
+}
+
+class _LeadComparisonState extends State<_LeadComparison> {
+  late final _leads = analyseLead(
+    widget.deal,
+    widget.game.declarer!,
+    widget.game.contract!.suit,
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _leads,
+    builder: (context, snapshot) {
+      final lead = widget.game.lead!;
+      final String text;
+      Color? color;
+      if (snapshot.hasError) {
+        text = 'анализът не успя';
+      } else if (!snapshot.hasData) {
+        text = 'изчислява се…';
+      } else if (snapshot.data![lead] case final tricks?) {
+        final given = tricks - widget.possible;
+        text = given == 0
+            ? 'без загуба'
+            : 'подарява $given ${given == 1 ? 'взятка' : 'взятки'}';
+        color = given == 0 ? positiveColor(context) : negativeColor(context);
+      } else {
+        final leader = Game.leaderFor(widget.game.declarer!);
+        text = 'не е в ръката на ${leader.bgName}';
+        color = Theme.of(context).colorScheme.error;
+      }
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text.rich(
+          TextSpan(
+            text: 'Атака ${Deal.cardText(lead)}: ',
+            children: [
+              TextSpan(
+                text: text,
+                style: TextStyle(color: color, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          textAlign: TextAlign.center,
+        ),
+      );
+    },
+  );
 }

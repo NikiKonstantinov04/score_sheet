@@ -4,6 +4,7 @@ import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/game_input_screen.dart';
 import 'package:score_sheet/screens/results_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
+import 'package:score_sheet/services/double_dummy.dart';
 
 void main() {
   /// Отваря формата и връща функция, която дава записаната игра.
@@ -184,5 +185,54 @@ void main() {
       ),
     );
     expect(find.text('Пас'), findsNWidgets(2));
+  });
+
+  testWidgets('Атака: избор и изчистване', (tester) async {
+    final deal = Deal.tryParse(
+      'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3',
+    )!;
+    // Готовият анализ се помни; иначе pumpAndSettle чака индикатора безкрайно.
+    await tester.runAsync(() async {
+      await analyseDoubleDummy(deal, Board.auto(1));
+      await analyseLead(deal, Direction.west, Suit.spade);
+    });
+    final heartK = Deal.cardIndex(Suit.heart, 11);
+    final heartA = Deal.cardIndex(Suit.heart, 12);
+    final saved = await open(
+      tester,
+      kare: false,
+      size: const Size(360, 740),
+      existing: Game(
+        board: Board.auto(1),
+        contract: Contract(level: 2, suit: Suit.spade),
+        declarer: Direction.west,
+        tricksWon: 7,
+        deal: deal,
+      ),
+    );
+    // Редът е под екрана и списъкът още не го е построил.
+    await tester.scrollUntilVisible(
+      find.text('Избери'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tapText(tester, 'Избери');
+    expect(find.text('Атака от Север'), findsOneWidget);
+    // Асо купа е при декларанта и не може да се избере.
+    await tester.tap(find.byKey(ValueKey('lead_$heartA')));
+    await tester.pumpAndSettle();
+    expect(find.text('Атака от Север'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('lead_$heartK')));
+    await tester.pumpAndSettle();
+    expect(find.text('♥K'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Изчисти атаката'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Избери');
+    await tester.tap(find.byKey(ValueKey('lead_$heartK')));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.lead, heartK);
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../scoring/kare.dart';
 import '../scoring/scoring.dart';
+import '../widgets/card_grid.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/discard_guard.dart';
 import '../widgets/game_colors.dart';
@@ -51,10 +52,18 @@ class _GameInputScreenState extends State<GameInputScreen> {
   bool _redoubled = false;
   bool _passedOut = false; // четири паса – без договор
   List<Bid> _bidding = [];
+  int? _lead; // атаката като Deal.cardIndex; незадължителна
 
   Deal? _deal;
   // false, ако картите са от [GameInputScreen.knownDeal] и важат само за този борд.
   bool _ownDeal = false;
+
+  /// Картите са известни, но бордът още не е записан на тази маса –
+  /// не бива да се виждат преди играта.
+  bool get _dealHidden =>
+      _deal != null &&
+      !_ownDeal &&
+      _currentBoard.number != widget.existingGame?.board.number;
 
   int _tricks = 7;
   // true, след като взятките са въведени ръчно – тогава не следват договора.
@@ -80,6 +89,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
         _redoubled = contract.redoubled;
         _declarer = game.declarer!;
         _tricks = game.tricksWon;
+        _lead = game.lead;
         // Записаните взятки са факт – смяна на договора не ги променя.
         _tricksEdited = true;
       }
@@ -113,6 +123,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
     _passedOut,
     _declarer,
     _tricks,
+    _lead,
     _hcpController.text,
     ..._bidding.map((b) => b.display),
     _deal?.toPbn(),
@@ -137,10 +148,13 @@ class _GameInputScreenState extends State<GameInputScreen> {
     });
   }
 
+  /// Празното HCP се взема от скритите карти чак при запис.
+  bool get _hcpFromHiddenDeal => _dealHidden && _hcpController.text.isEmpty;
+
   /// В каре HCP на NS следва от картите.
   void _fillHcp() {
     final deal = _deal;
-    if (deal == null || !widget.showHcpField) return;
+    if (deal == null || _dealHidden || !widget.showHcpField) return;
     _hcp = deal.nsHcp;
     _hcpController.text = '$_hcp';
   }
@@ -168,6 +182,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
         _doubled = false;
         _redoubled = false;
         _tricksEdited = false;
+        _lead = null;
       }
       _syncTricks();
       if (clearBidding) _bidding = [];
@@ -270,6 +285,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
       return null;
     }
     if (widget.showHcpField && _hcp == null) {
+      if (_hcpFromHiddenDeal) {
+        _hcp = _deal!.nsHcp;
+        return _currentGame;
+      }
       _showMessage('Моля, въведете HCP на NS (0–40)');
       _hcpFocus.requestFocus();
       return null;
@@ -302,7 +321,77 @@ class _GameInputScreenState extends State<GameInputScreen> {
       bidding: _bidding,
       hcp: hcp,
       deal: _deal,
+      lead: _lead,
     );
+  }
+
+  Direction get _leader => Game.leaderFor(_declarer);
+
+  /// Дали [card] може да е атаката. Скритите карти не участват, за да не
+  /// се издадат.
+  bool _canLead(int card) =>
+      _deal == null || _dealHidden || _deal!.owners[card] == _leader;
+
+  /// Избор на атаката от всички карти.
+  Future<void> _pickLead() async {
+    final card = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Атака от ${_leader.bgName}',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              CardGrid(
+                buildCard: (suit, rank) {
+                  final card = Deal.cardIndex(suit, rank);
+                  final style = ButtonStyle(
+                    padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                    minimumSize: const WidgetStatePropertyAll(Size.zero),
+                    shape: WidgetStatePropertyAll(
+                      RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  );
+                  final onPressed = _canLead(card)
+                      ? () => Navigator.pop(context, card)
+                      : null;
+                  final label = Text(
+                    Deal.cardText(card).substring(1),
+                    semanticsLabel: Deal.cardText(card),
+                  );
+                  return Padding(
+                    key: ValueKey('lead_$card'),
+                    padding: const EdgeInsets.all(2),
+                    child: card == _lead
+                        ? FilledButton(
+                            style: style,
+                            onPressed: onPressed,
+                            child: label,
+                          )
+                        : OutlinedButton(
+                            style: style,
+                            onPressed: onPressed,
+                            child: label,
+                          ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (card != null && mounted) setState(() => _lead = card);
   }
 
   /// Отваря екран за въвеждане на анонси.
@@ -367,25 +456,22 @@ class _GameInputScreenState extends State<GameInputScreen> {
   /// При друг борд важат неговите карти, ако са известни.
   void _changeDealBoard(int boardNumber) {
     final known = widget.knownDeal?.call(boardNumber);
-    if (known != null) {
-      _deal = known;
-      _ownDeal = false;
-      _fillHcp();
-    } else if (!_ownDeal && _deal != null) {
-      // Картите и попълненото от тях HCP са за предишния борд.
-      if (_hcp == _deal!.nsHcp) {
-        _hcp = null;
-        _hcpController.clear();
-      }
-      _deal = null;
+    if (known == null && _ownDeal) return;
+    // Попълненото от картите HCP е за предишния борд.
+    if (_deal != null && _hcp == _deal!.nsHcp) {
+      _hcp = null;
+      _hcpController.clear();
     }
+    _deal = known;
+    _ownDeal = false;
+    _fillHcp();
   }
 
   Widget _buildDealCard() => DealCard(
-    deal: _deal,
+    deal: _dealHidden ? null : _deal,
     board: _currentBoard,
     game: _currentGame,
-    onEdit: _editDeal,
+    onEdit: _dealHidden ? null : _editDeal,
   );
 
   /// Модален прозорец за бърз и неограничен избор на борд
@@ -720,7 +806,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
     String signed(int v) => v >= 0 ? '+$v' : '$v';
     if (!widget.showHcpField) return 'NS ${signed(ns)}';
     final hcp = _hcp;
-    if (hcp == null) return 'NS ${signed(ns)} • въведете HCP';
+    if (hcp == null) {
+      return 'NS ${signed(ns)} • '
+          '${_hcpFromHiddenDeal ? 'HCP от картите' : 'въведете HCP'}';
+    }
     final kare = calculateKare(
       nsScore: ns,
       nsHcp: hcp,
@@ -1210,6 +1299,36 @@ class _GameInputScreenState extends State<GameInputScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Атака', style: theme.textTheme.bodyLarge),
+                      if (_lead != null && !_canLead(_lead!))
+                        Text(
+                          'Не е в ръката на ${_leader.bgName}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (_lead != null)
+                  IconButton(
+                    onPressed: () => setState(() => _lead = null),
+                    icon: const Icon(Icons.close, size: 20),
+                    tooltip: 'Изчисти атаката',
+                  ),
+                OutlinedButton(
+                  onPressed: _passedOut ? null : _pickLead,
+                  child: Text(_lead == null ? 'Избери' : Deal.cardText(_lead!)),
+                ),
+              ],
+            ),
             if (widget.showHcpField) ...[
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
@@ -1223,14 +1342,21 @@ class _GameInputScreenState extends State<GameInputScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('HCP в NS', style: theme.textTheme.bodyLarge),
-                        if (_hcp == null)
+                        if (_hcpFromHiddenDeal)
+                          Text(
+                            'Празно = от картите',
+                            style: theme.textTheme.bodySmall,
+                          )
+                        else if (_hcp == null)
                           Text(
                             'Въведете 0–40',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.error,
                             ),
                           )
-                        else if (_deal != null && _hcp != _deal!.nsHcp)
+                        else if (_deal != null &&
+                            !_dealHidden &&
+                            _hcp != _deal!.nsHcp)
                           Text(
                             'По картите: ${_deal!.nsHcp}',
                             style: theme.textTheme.bodySmall?.copyWith(

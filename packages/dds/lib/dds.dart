@@ -15,6 +15,16 @@ external int _analyse(
   Pointer<Int32> out,
 );
 
+@Native<Int32 Function(Pointer<Utf8>, Int32, Int32, Pointer<Int32>)>(
+  symbol: 'bridge_dds_leads',
+)
+external int _leads(
+  Pointer<Utf8> deal,
+  int trump,
+  int first,
+  Pointer<Int32> out,
+);
+
 /// Par договор с кодовете на DDS.
 typedef DdsParContract = ({
   int undertricks, // 0 = изпълнен договор
@@ -67,3 +77,22 @@ DdsResult analyseDeal(
     ],
   );
 });
+
+/// Взятките на защитата след всяка атака: [цвят * 13 + ранг], цветовете са
+/// ♠♥♦♣, ранг 0 = двойка; −1 за карта, която не е в ръката.
+/// Синхронно и бавно – извиквай го в отделен isolate.
+///
+/// [trump] – 0 = ♠, 1 = ♥, 2 = ♦, 3 = ♣, 4 = NT.
+/// [first] – кой играе първи: 0 = N, 1 = E, 2 = S, 3 = W.
+List<int> analyseLeads(String pbn, {required int trump, required int first}) =>
+    using((arena) {
+      final out = arena<Int32>(52);
+      final code = _leads(
+        pbn.toNativeUtf8(allocator: arena),
+        trump,
+        first,
+        out,
+      );
+      if (code != 1) throw StateError('DDS върна грешка $code.');
+      return [for (var i = 0; i < 52; i++) out[i]];
+    });

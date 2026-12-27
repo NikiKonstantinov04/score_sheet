@@ -57,7 +57,33 @@ void main() {
     expect((c.undertricks, c.level, c.denom, c.seats), (2, 5, 2, 4));
   });
 
+  test('атака: най-добрата отговаря на таблицата', () {
+    const hands = {
+      'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3',
+      'N:73.QJT.AQ54.T752 QT6.876.KJ9.AQ84 5.A95432.7632.K6 AKJ9842.K.T8.J93',
+    };
+    for (final pbn in hands) {
+      final table = analyseDeal(pbn, dealer: 0, vulnerable: 0).tricks;
+      final cards = pbn.substring(2).split(' ');
+      for (var trump = 0; trump < 5; trump++) {
+        for (var declarer = 0; declarer < 4; declarer++) {
+          final first = (declarer + 1) % 4;
+          final leads = analyseLeads(pbn, trump: trump, first: first);
+          // Точно картите на играча, и поредните.
+          final suits = cards[first].split('.');
+          for (var card = 0; card < 52; card++) {
+            final held = suits[card ~/ 13].contains('23456789TJQKA'[card % 13]);
+            expect(leads[card] >= 0, held, reason: '$trump $first $card');
+          }
+          final best = leads.reduce((a, b) => a > b ? a : b);
+          expect(13 - best, table[trump * 4 + declarer]);
+        }
+      }
+    }
+  });
+
   test('невалидно раздаване хвърля грешка', () {
     expect(() => analyseDeal('X', dealer: 0, vulnerable: 0), throwsStateError);
+    expect(() => analyseLeads('X', trump: 0, first: 0), throwsStateError);
   });
 }

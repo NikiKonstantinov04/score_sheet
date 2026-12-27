@@ -18,6 +18,12 @@ class Deal {
   /// [rank] – позиция в [ranks], 0 = двойка, 12 = асо.
   static int cardIndex(Suit suit, int rank) => suit.index * 13 + rank;
 
+  /// Картата с индекс [cardIndex] като текст, напр. `♥10`.
+  static String cardText(int card) {
+    final rank = ranks[card % 13];
+    return '${Suit.values[card ~/ 13].symbol}${rank == 'T' ? '10' : rank}';
+  }
+
   static const _suits = [Suit.spade, Suit.heart, Suit.diamond, Suit.club];
 
   /// Картите на [hand] в [suit] от най-високата, напр. `AJT32`.
