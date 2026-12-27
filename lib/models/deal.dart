@@ -27,14 +27,20 @@ class Deal {
   static const _suits = [Suit.spade, Suit.heart, Suit.diamond, Suit.club];
 
   /// Картите на [hand] в [suit] от най-високата, напр. `AJT32`.
-  String holding(Direction hand, Suit suit) => [
-    for (var rank = 12; rank >= 0; rank--)
-      if (owners[cardIndex(suit, rank)] == hand) ranks[rank],
-  ].join();
+  String holding(Direction hand, Suit suit) => holdingOf(owners, hand, suit);
+
+  /// Като [holding], но и за незавършено раздаване или по време на игра.
+  static String holdingOf(List<Direction?> owners, Direction hand, Suit suit) =>
+      [
+        for (var rank = 12; rank >= 0; rank--)
+          if (owners[cardIndex(suit, rank)] == hand) ranks[rank],
+      ].join();
 
   /// Напр. `N:QJ6.K652.J85.T98 873… K5… AT942…` – ръцете са N, E, S, W.
-  String toPbn() {
-    return 'N:${Direction.values.map((hand) => _suits.map((s) => holding(hand, s)).join('.')).join(' ')}';
+  String toPbn() => pbnOf(owners);
+
+  static String pbnOf(List<Direction?> owners) {
+    return 'N:${Direction.values.map((hand) => _suits.map((s) => holdingOf(owners, hand, s)).join('.')).join(' ')}';
   }
 
   /// Оньорните точки (A=4, K=3, Q=2, J=1) на [hand].

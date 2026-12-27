@@ -63,19 +63,28 @@ EXTERN_C DLLEXPORT int bridge_dds_analyse(
   return RETURN_NO_FAULT;
 }
 
-// Взятките на защитата след всяка възможна атака.
+// Взятките, които страната на ход ще вземе след всяка позволена карта, заедно
+// с текущата взятка.
+// deal: останалите карти в PBN, без тези в текущата взятка.
 // trump: 0 = S, 1 = H, 2 = D, 3 = C, 4 = NT.
-// first: ръката, която играе първа: 0 = N, 1 = E, 2 = S, 3 = W.
+// first: кой е започнал текущата взятка: 0 = N, 1 = E, 2 = S, 3 = W.
+// trick, played: картите в текущата взятка (0–3), по [цвят * 13 + ранг].
 // out (52 числа): [цвят * 13 + ранг], цвят = S, H, D, C, ранг 0 = двойка;
-//   -1 за карта, която не е в тази ръка.
+//   -1 за карта, която не може да се играе.
 // Връща 1 при успех, иначе код за грешка на DDS.
-EXTERN_C DLLEXPORT int bridge_dds_leads(
-    const char* deal, int trump, int first, int* out) {
+EXTERN_C DLLEXPORT int bridge_dds_cards(
+    const char* deal, int trump, int first, const int* trick, int played,
+    int* out) {
   dealPBN pbn = {};
   if (std::strlen(deal) >= sizeof(pbn.remainCards)) return RETURN_PBN_FAULT;
+  if (played < 0 || played > 3) return RETURN_SUIT_OR_RANK;
   std::strcpy(pbn.remainCards, deal);
   pbn.trump = trump;
   pbn.first = first;
+  for (int i = 0; i < played; i++) {
+    pbn.currentTrickSuit[i] = trick[i] / 13;
+    pbn.currentTrickRank[i] = trick[i] % 13 + 2;
+  }
 
   std::lock_guard<std::mutex> lock(dds_mutex);
   prepare_dds();

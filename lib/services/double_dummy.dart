@@ -82,28 +82,41 @@ Future<DoubleDummy> analyseDoubleDummy(Deal deal, Board board) async {
 Future<DdsResult> _run(String pbn, int dealer, int vulnerable) =>
     Isolate.run(() => analyseDeal(pbn, dealer: dealer, vulnerable: vulnerable));
 
-final _leadCache = <String, List<int>>{};
+// По взятките на DDS за всяка карта, докато приложението е отворено.
+final _cardCache = <String, List<int>>{};
 
-/// Взятките на декларанта след всяка атака, по [Deal.cardIndex];
-/// null за карта, която не е в ръката на играча отляво на [declarer].
-Future<List<int?>> analyseLead(Deal deal, Direction declarer, Suit suit) async {
-  final pbn = deal.toPbn();
-  final trump = DoubleDummy._strains.indexOf(suit);
-  final first = Game.leaderFor(declarer).index;
-  final leads = _leadCache['$pbn $trump $first'] ??= await _runLeads(
+/// Взятките на декларанта в края след всяка позволена карта, ако после всички
+/// играят най-добре, по [Deal.cardIndex]; null за карта, която не може да се
+/// играе.
+Future<List<int?>> analysePlay(Play play) async {
+  final pbn = Deal.pbnOf(play.remaining);
+  final trump = DoubleDummy._strains.indexOf(play.contract.suit);
+  final first = play.leader.index;
+  // DDS подрежда цветовете ♠, ♥, ♦, ♣.
+  int swapSuit(int card) =>
+      DoubleDummy._strains.indexOf(Suit.values[card ~/ 13]) * 13 + card % 13;
+  final trick = [for (final (_, card) in play.trick) swapSuit(card)];
+  final tricks = _cardCache['$pbn $trump $first $trick'] ??= await _runCards(
     pbn,
     trump,
     first,
+    trick,
   );
-  final result = List<int?>.filled(52, null);
-  for (final (card, tricks) in leads.indexed) {
-    if (tricks < 0) continue;
-    // DDS брои взятките на защитата и подрежда цветовете ♠, ♥, ♦, ♣.
-    final index = Deal.cardIndex(DoubleDummy._strains[card ~/ 13], card % 13);
-    result[index] = 13 - tricks;
-  }
-  return result;
+  return [
+    for (var card = 0; card < 52; card++)
+      switch (tricks[swapSuit(card)]) {
+        < 0 => null,
+        final own when play.declarerSideToPlay => play.declarerTricks + own,
+        final own => play.declarerTricks + play.tricksLeft - own,
+      },
+  ];
 }
 
-Future<List<int>> _runLeads(String pbn, int trump, int first) =>
-    Isolate.run(() => analyseLeads(pbn, trump: trump, first: first));
+Future<List<int>> _runCards(
+  String pbn,
+  int trump,
+  int first,
+  List<int> trick,
+) => Isolate.run(
+  () => analyseCards(pbn, trump: trump, first: first, trick: trick),
+);

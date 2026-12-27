@@ -194,7 +194,13 @@ void main() {
     // Готовият анализ се помни; иначе pumpAndSettle чака индикатора безкрайно.
     await tester.runAsync(() async {
       await analyseDoubleDummy(deal, Board.auto(1));
-      await analyseLead(deal, Direction.west, Suit.spade);
+      await analysePlay(
+        Play(
+          deal: deal,
+          contract: Contract(level: 2, suit: Suit.spade),
+          declarer: Direction.west,
+        ),
+      );
     });
     final heartK = Deal.cardIndex(Suit.heart, 11);
     final heartA = Deal.cardIndex(Suit.heart, 12);

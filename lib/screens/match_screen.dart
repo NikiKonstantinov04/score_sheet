@@ -1,12 +1,11 @@
-import 'dart:convert';
 import 'dart:math' show max;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/pbn.dart';
+import '../services/pbn_file.dart';
 import '../services/storage_service.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/game_colors.dart';
@@ -145,30 +144,8 @@ class _MatchScreenState extends State<MatchScreen> {
   /// Внася картите от PBN файл, и за още неизиграните бордове.
   Future<void> _importPbn() async {
     _hideUndo();
-    final PbnImport import;
-    try {
-      // Разширението pbn няма MIME тип в Android, затова се показва всичко.
-      final file = await FilePicker.pickFile();
-      if (file == null) return;
-      // Истинските файлове са до няколкостотин KB.
-      const maxBytes = 2 * 1024 * 1024;
-      final tooBig = (await file.length() ?? 0) > maxBytes;
-      final bytes = tooBig ? null : await file.readAsBytes();
-      // Размерът невинаги е известен предварително.
-      if (bytes == null || bytes.length > maxBytes) {
-        _showMessage('Файлът е твърде голям за PBN');
-        return;
-      }
-      import = parsePbn(utf8.decode(bytes, allowMalformed: true));
-    } catch (e) {
-      _showMessage('Файлът не може да се прочете: $e');
-      return;
-    }
-    if (!mounted) return;
-    if (import.deals.isEmpty) {
-      _showMessage('Във файла няма раздавания в PBN формат');
-      return;
-    }
+    final import = await pickPbnFile(_showMessage);
+    if (import == null || !mounted) return;
 
     if (!await _confirmImport(import) || !mounted) return;
     await _ensureSaved();

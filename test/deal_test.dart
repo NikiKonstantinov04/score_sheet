@@ -458,7 +458,13 @@ void main() {
   testWidgets('Атака: колко взятки подарява', (tester) async {
     // Срещу 2♠ от Запад играе Север; възможните взятки са 8.
     final leads = (await tester.runAsync(
-      () => analyseLead(deal1, Direction.west, Suit.spade),
+      () => analysePlay(
+        Play(
+          deal: deal1,
+          contract: Contract(level: 2, suit: Suit.spade),
+          declarer: Direction.west,
+        ),
+      ),
     ))!;
     expect(leads.nonNulls, hasLength(13));
     expect(leads, isNot(contains(7)));

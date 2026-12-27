@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/double_dummy.dart';
 import 'contract_text.dart';
+import 'diagram_parts.dart';
 import 'game_colors.dart';
 
 /// Класическата диаграма на борд: ръцете около масата, а в ъглите дилър и
@@ -27,75 +28,24 @@ class DealDiagram extends StatelessWidget {
     this.games = const [],
   });
 
-  // Размерите са за телефон с ширина 360; иначе цялата диаграма се мащабира.
-  static const _cell = 96.0;
-  static const _gap = 8.0;
-  static const _maxWidth = 420.0;
-
   static const _bold = TextStyle(fontWeight: FontWeight.bold);
 
   @override
   Widget build(BuildContext context) {
-    Widget row(Widget left, Widget middle, Widget right) => Row(
-      spacing: _gap,
-      children: [
-        for (final child in [left, middle, right])
-          SizedBox.square(dimension: _cell, child: child),
-      ],
-    );
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _maxWidth),
-        child: SizedBox(
-          width: double.infinity,
-          child: FittedBox(
-            child: SizedBox(
-              width: 3 * _cell + 2 * _gap,
-              child: DefaultTextStyle.merge(
-                style: const TextStyle(fontSize: 14, height: 1.2),
-                child: Column(
-                  spacing: _gap,
-                  children: [
-                    row(
-                      _buildInfo(context),
-                      _buildHand(context, Direction.north),
-                      _buildPar(context),
-                    ),
-                    row(
-                      _buildHand(context, Direction.west),
-                      _buildTable(context),
-                      _buildHand(context, Direction.east),
-                    ),
-                    row(
-                      _buildHcp(context),
-                      _buildHand(context, Direction.south),
-                      _buildTricks(context),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    return DiagramGrid([
+      _buildInfo(context),
+      _hand(Direction.north),
+      _buildPar(context),
+      _hand(Direction.west),
+      _buildTable(context),
+      _hand(Direction.east),
+      _buildHcp(context),
+      _hand(Direction.south),
+      _buildTricks(context),
+    ]);
   }
 
-  /// Каре в ъгъла; съдържанието се смалява, ако не се побира.
-  Widget _box(BuildContext context, Widget child) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(5),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: FittedBox(fit: BoxFit.scaleDown, child: child),
-    );
-  }
+  Widget _hand(Direction hand) => HandView(owners: deal.owners, hand: hand);
 
   Widget _label(BuildContext context, String text) => Text(
     text,
@@ -105,9 +55,8 @@ class DealDiagram extends StatelessWidget {
     ),
   );
 
-  Widget _buildInfo(BuildContext context) => _box(
-    context,
-    Column(
+  Widget _buildInfo(BuildContext context) => DiagramBox(
+    child: Column(
       children: [
         _label(context, 'Дилър'),
         Text(board.dealer.bgName, style: _bold),
@@ -160,54 +109,10 @@ class DealDiagram extends StatelessWidget {
         Text(score == 0 ? '0' : 'NS ${score > 0 ? '+' : ''}$score'),
       ];
     }
-    return _box(context, Column(children: [_label(context, 'Par'), ...lines]));
+    return DiagramBox(
+      child: Column(children: [_label(context, 'Par'), ...lines]),
+    );
   }
-
-  Widget _buildHand(BuildContext context, Direction hand) => Column(
-    key: ValueKey('hand_${hand.name}'),
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      for (final suit in const [
-        Suit.spade,
-        Suit.heart,
-        Suit.diamond,
-        Suit.club,
-      ])
-        SizedBox(
-          height: 21,
-          child: Row(
-            children: [
-              SizedBox(
-                width: 15,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    suit.symbol,
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: suitColor(context, suit),
-                    ),
-                  ),
-                ),
-              ),
-              // Само по-дългите цветове (над около 6 карти) се смаляват.
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(_cards(deal.holding(hand, suit)), style: _bold),
-                ),
-              ),
-            ],
-          ),
-        ),
-    ],
-  );
-
-  static String _cards(String holding) => holding.isEmpty
-      ? '–'
-      : holding.split('').map((c) => c == 'T' ? '10' : c).join(' ');
 
   /// Масата с номера на борда; цветовете са като в заглавието на борда.
   Widget _buildTable(BuildContext context) {
@@ -290,9 +195,8 @@ class DealDiagram extends StatelessWidget {
         style: _bold,
       ),
     );
-    return _box(
-      context,
-      Column(
+    return DiagramBox(
+      child: Column(
         spacing: 6,
         children: [
           points(Direction.north),
@@ -345,9 +249,8 @@ class DealDiagram extends StatelessWidget {
       return tricks > 6 ? '${tricks - 6}' : '–';
     }
 
-    return _box(
-      context,
-      SizedBox(
+    return DiagramBox(
+      child: SizedBox(
         width: 84,
         child: Table(
           columnWidths: const {0: FixedColumnWidth(12)},

@@ -15,13 +15,22 @@ external int _analyse(
   Pointer<Int32> out,
 );
 
-@Native<Int32 Function(Pointer<Utf8>, Int32, Int32, Pointer<Int32>)>(
-  symbol: 'bridge_dds_leads',
-)
-external int _leads(
+@Native<
+  Int32 Function(
+    Pointer<Utf8>,
+    Int32,
+    Int32,
+    Pointer<Int32>,
+    Int32,
+    Pointer<Int32>,
+  )
+>(symbol: 'bridge_dds_cards')
+external int _cards(
   Pointer<Utf8> deal,
   int trump,
   int first,
+  Pointer<Int32> trick,
+  int played,
   Pointer<Int32> out,
 );
 
@@ -78,21 +87,34 @@ DdsResult analyseDeal(
   );
 });
 
-/// Взятките на защитата след всяка атака: [цвят * 13 + ранг], цветовете са
-/// ♠♥♦♣, ранг 0 = двойка; −1 за карта, която не е в ръката.
+/// Взятките, които страната на ход ще вземе след всяка позволена карта, заедно
+/// с текущата взятка: [цвят * 13 + ранг], цветовете са ♠♥♦♣, ранг 0 = двойка;
+/// −1 за карта, която не може да се играе.
 /// Синхронно и бавно – извиквай го в отделен isolate.
 ///
+/// [pbn] – останалите карти, без тези в [trick].
 /// [trump] – 0 = ♠, 1 = ♥, 2 = ♦, 3 = ♣, 4 = NT.
-/// [first] – кой играе първи: 0 = N, 1 = E, 2 = S, 3 = W.
-List<int> analyseLeads(String pbn, {required int trump, required int first}) =>
-    using((arena) {
-      final out = arena<Int32>(52);
-      final code = _leads(
-        pbn.toNativeUtf8(allocator: arena),
-        trump,
-        first,
-        out,
-      );
-      if (code != 1) throw StateError('DDS върна грешка $code.');
-      return [for (var i = 0; i < 52; i++) out[i]];
-    });
+/// [first] – кой е започнал текущата взятка: 0 = N, 1 = E, 2 = S, 3 = W.
+/// [trick] – изиграните в нея карти, със същите индекси като резултата.
+List<int> analyseCards(
+  String pbn, {
+  required int trump,
+  required int first,
+  List<int> trick = const [],
+}) => using((arena) {
+  final played = arena<Int32>(3);
+  for (final (i, card) in trick.indexed) {
+    played[i] = card;
+  }
+  final out = arena<Int32>(52);
+  final code = _cards(
+    pbn.toNativeUtf8(allocator: arena),
+    trump,
+    first,
+    played,
+    trick.length,
+    out,
+  );
+  if (code != 1) throw StateError('DDS върна грешка $code.');
+  return [for (var i = 0; i < 52; i++) out[i]];
+});

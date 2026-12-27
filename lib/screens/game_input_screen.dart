@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../scoring/kare.dart';
 import '../scoring/scoring.dart';
 import '../widgets/card_grid.dart';
+import '../widgets/contract_selector.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/discard_guard.dart';
 import '../widgets/game_colors.dart';
@@ -976,61 +977,17 @@ class _GameInputScreenState extends State<GameInputScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: List.generate(7, (i) {
-                final level = i + 1;
-                final isSelected = !_passedOut && _level == level;
-                return ChoiceChip(
-                  label: Text(
-                    '$level',
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.w900 : null,
-                      color: isSelected ? theme.colorScheme.onPrimary : null,
-                    ),
-                  ),
-                  selected: isSelected,
-                  selectedColor: theme.colorScheme.primary,
-                  showCheckmark: false,
-                  onSelected: (_) => _setLevel(level),
-                );
-              }),
+            LevelChips(
+              selected: _passedOut ? null : _level,
+              onSelected: _setLevel,
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: Suit.values.map((suit) {
-                final isSelected = _suit == suit;
-                final color = suitColor(context, suit);
-                return ChoiceChip(
-                  label: Text(
-                    suit.symbol,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 22,
-                      fontWeight: isSelected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    ),
-                  ),
-                  selected: isSelected,
-                  showCheckmark: false,
-                  onSelected: (selected) {
-                    setState(() {
-                      _suit = selected ? suit : null;
-                    });
-                    _setPassedOut(false);
-                  },
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.5),
-                  selectedColor: color.withValues(alpha: 0.15),
-                  side: BorderSide(
-                    color: isSelected ? color : Colors.transparent,
-                  ),
-                );
-              }).toList(),
+            SuitChips(
+              selected: _suit,
+              onSelected: (suit) {
+                setState(() => _suit = suit);
+                _setPassedOut(false);
+              },
             ),
             const SizedBox(height: 16),
             Wrap(
@@ -1120,25 +1077,12 @@ class _GameInputScreenState extends State<GameInputScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<Direction>(
-                segments: const [
-                  ButtonSegment(value: Direction.north, label: Text('N')),
-                  ButtonSegment(value: Direction.east, label: Text('E')),
-                  ButtonSegment(value: Direction.south, label: Text('S')),
-                  ButtonSegment(value: Direction.west, label: Text('W')),
-                ],
-                selected: {_declarer},
-                // При четири паса няма декларант.
-                onSelectionChanged: _passedOut
-                    ? null
-                    : (newSelection) {
-                        setState(() {
-                          _declarer = newSelection.first;
-                        });
-                      },
-              ),
+            DeclarerSelector(
+              selected: _declarer,
+              // При четири паса няма декларант.
+              onSelected: _passedOut
+                  ? null
+                  : (declarer) => setState(() => _declarer = declarer),
             ),
           ],
         ),

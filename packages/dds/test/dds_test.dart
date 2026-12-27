@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:dds/dds.dart';
 import 'package:test/test.dart';
 
@@ -68,7 +70,7 @@ void main() {
       for (var trump = 0; trump < 5; trump++) {
         for (var declarer = 0; declarer < 4; declarer++) {
           final first = (declarer + 1) % 4;
-          final leads = analyseLeads(pbn, trump: trump, first: first);
+          final leads = analyseCards(pbn, trump: trump, first: first);
           // Точно картите на играча, и поредните.
           final suits = cards[first].split('.');
           for (var card = 0; card < 52; card++) {
@@ -82,8 +84,102 @@ void main() {
     }
   });
 
+  test('край на играта: съвпада с пълно изброяване', () {
+    // Картите са [цвят * 13 + ранг], цветовете ♠♥♦♣, trump 4 = без коз.
+    int winner(List<int> trick, int first, int trump) {
+      var best = 0;
+      for (var i = 1; i < 4; i++) {
+        final sameSuit = trick[i] ~/ 13 == trick[best] ~/ 13;
+        if (sameSuit ? trick[i] > trick[best] : trick[i] ~/ 13 == trump) {
+          best = i;
+        }
+      }
+      return (first + best) % 4;
+    }
+
+    List<int> legal(List<int> hand, List<int> trick) {
+      if (trick.isEmpty) return hand;
+      final follow = hand.where((c) => c ~/ 13 == trick[0] ~/ 13).toList();
+      return follow.isEmpty ? hand : follow;
+    }
+
+    // Взятките на NS при най-добра игра.
+    int solve(List<List<int>> hands, List<int> trick, int first, int trump) {
+      if (trick.length == 4) {
+        final next = winner(trick, first, trump);
+        return (next.isEven ? 1 : 0) + solve(hands, [], next, trump);
+      }
+      final turn = (first + trick.length) % 4;
+      if (hands[turn].isEmpty) return 0;
+      final values = [
+        for (final card in legal(hands[turn], trick))
+          solve(
+            [
+              for (final (i, hand) in hands.indexed)
+                i == turn ? hand.where((c) => c != card).toList() : hand,
+            ],
+            [...trick, card],
+            first,
+            trump,
+          ),
+      ];
+      return values.reduce(turn.isEven ? max : min);
+    }
+
+    String pbn(List<List<int>> hands) =>
+        'N:${hands.map((hand) => [for (var suit = 0; suit < 4; suit++) (hand.where((c) => c ~/ 13 == suit).toList()..sort((a, b) => b - a)).map((c) => '23456789TJQKA'[c % 13]).join()].join('.')).join(' ')}';
+
+    final random = Random(7);
+    for (var round = 0; round < 120; round++) {
+      final size = 1 + round % 3; // карти в ръка
+      final deck = List.generate(52, (i) => i)..shuffle(random);
+      var hands = [
+        for (var i = 0; i < 4; i++) deck.sublist(i * size, (i + 1) * size),
+      ];
+      final trump = random.nextInt(5);
+      final first = random.nextInt(4);
+      final trick = <int>[];
+      for (var i = 0; i < round % 4; i++) {
+        final turn = (first + i) % 4;
+        final options = legal(hands[turn], trick);
+        final card = options[random.nextInt(options.length)];
+        hands = [
+          for (final (j, hand) in hands.indexed)
+            j == turn ? hand.where((c) => c != card).toList() : hand,
+        ];
+        trick.add(card);
+      }
+
+      final turn = (first + trick.length) % 4;
+      final result = analyseCards(
+        pbn(hands),
+        trump: trump,
+        first: first,
+        trick: trick,
+      );
+      final options = legal(hands[turn], trick);
+      for (var card = 0; card < 52; card++) {
+        final reason = '${pbn(hands)} коз $trump, $first, $trick, $card';
+        if (!options.contains(card)) {
+          expect(result[card], -1, reason: reason);
+          continue;
+        }
+        final ns = solve(
+          [
+            for (final (i, hand) in hands.indexed)
+              i == turn ? hand.where((c) => c != card).toList() : hand,
+          ],
+          [...trick, card],
+          first,
+          trump,
+        );
+        expect(result[card], turn.isEven ? ns : size - ns, reason: reason);
+      }
+    }
+  });
+
   test('невалидно раздаване хвърля грешка', () {
     expect(() => analyseDeal('X', dealer: 0, vulnerable: 0), throwsStateError);
-    expect(() => analyseLeads('X', trump: 0, first: 0), throwsStateError);
+    expect(() => analyseCards('X', trump: 0, first: 0), throwsStateError);
   });
 }

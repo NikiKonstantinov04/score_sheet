@@ -3,7 +3,7 @@
 Double dummy solver за Bridge Scorer. Компилира се автоматично от `hook/build.dart` при `flutter run`, `build` и `test`.
 
 - `third_party/dds/` – [DDS 2.9.0](https://github.com/dds-bridge/dds/tree/v2.9.0) от Bo Haglund и Søren Hein, лиценз Apache 2.0.
-- `src/bridge_dds.cpp` – тънка C обвивка с две функции: таблица с par и атака.
+- `src/bridge_dds.cpp` – тънка C обвивка с две функции: таблица с par и оценка на всяка карта в момент от играта.
 - `lib/dds.dart` – функциите за Dart.
 
 ## Разлики спрямо оригиналния DDS 2.9.0

@@ -5,3 +5,4 @@ export 'game.dart';
 export 'match.dart';
 export 'bid.dart';
 export 'deal.dart';
+export 'play.dart';

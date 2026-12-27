@@ -6,6 +6,7 @@ import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
 import 'match_screen.dart';
 import 'load_match_screen.dart';
+import 'play_setup_screen.dart';
 import '../services/theme_service.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -137,6 +138,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ? 'Зареди запазен мач ($_savedMatchesCount)'
                                   : 'Зареди запазен мач',
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _openPlay,
+                            icon: const Icon(Icons.psychology_outlined),
+                            label: const Text('Разиграй раздаване (DDS)'),
                           ),
                         ],
                       ),
@@ -283,6 +290,11 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (context) => MatchScreen(mode: _selectedMode)),
     );
+  }
+
+  void _openPlay() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (context) => const PlaySetupScreen()));
   }
 
   void _loadSavedMatch() {

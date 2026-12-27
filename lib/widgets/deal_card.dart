@@ -200,10 +200,12 @@ class _LeadComparison extends StatefulWidget {
 }
 
 class _LeadComparisonState extends State<_LeadComparison> {
-  late final _leads = analyseLead(
-    widget.deal,
-    widget.game.declarer!,
-    widget.game.contract!.suit,
+  late final _leads = analysePlay(
+    Play(
+      deal: widget.deal,
+      contract: widget.game.contract!,
+      declarer: widget.game.declarer!,
+    ),
   );
 
   @override
