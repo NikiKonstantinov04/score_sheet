@@ -130,7 +130,7 @@ HCP от картите, PBN, анализ на мача, диаграма и QR
 | Android build: `Unable to establish loopback connection` | Java не може да ползва временната папка заради кирилицата в пътя. Преди build задай `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/Windows/Temp`. Случи се при build от Claude Code |
 | DDS и Android | Оригиналният код чете паметта през командите `free` и `awk`. Сменено е със `sysconf` в `System.cpp` |
 | Липсваща функция в Android библиотеката | `libbridge_dds.so` не беше свързана с `libm`, а build-ът минаваше без грешка. В `hook/build.dart` са добавени `libm` и `--no-undefined`, който спира build-а при такъв проблем |
-| Версията на `native_toolchain_c` | Заключена е на 0.19.2. По-новите искат `code_assets` 2.x, а Flutter 3.47 ползва 1.2.1 |
+| Версията на `native_toolchain_c` | Заключена е на 0.19.7 (от 28.12.2026) заедно с `code_assets` 2.2.0. Преди беше 0.19.2, защото Flutter 3.47 ползва `code_assets` 1.2.1. С новите версии DDS тестовете на Windows и release build за Android минават; на телефон и в release build за Windows не са проверени. При проблем върни 0.19.2 и `code_assets: ^1.2.0` |
 | Тест с анализ чака безкрайно | В `double_dummy.dart` се помнят готовите резултати, а не `Future`. Запомнен `Future` от един widget тест не приключва в следващия |
 | Форматиране | Hook-ът форматира само след редакция с инструментите. След промяна със скрипт пусни `dart format` ръчно |
 | `flutter test` понякога стартира бавно | Пускай `flutter analyze` и тестовете едновременно |
