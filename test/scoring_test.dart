@@ -507,6 +507,34 @@ void main() {
       expect(back.match.toJson(), match.toJson());
     });
 
+    test('атаката се пренася, с HCP и без', () {
+      Game lead(int board, String card, {int? hcp}) => Game(
+        board: Board.auto(board),
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.south,
+        tricksWon: 10,
+        hcp: hcp,
+        lead: [
+          for (var i = 0; i < 52; i++)
+            if (Deal.cardText(i) == card) i,
+        ].single,
+      );
+      final match = Match(
+        initialGames: [
+          lead(1, '♣2'),
+          lead(2, '♥10', hcp: 24),
+          lead(3, '♦9'),
+          lead(4, '♠A', hcp: 0),
+        ],
+      );
+      final text = QrPayload(tableNumber: 1, match: match).encode();
+      expect(
+        text,
+        'BS2;1;1:4HXS10LC2;2:4HXS10H24LHT;3:4HXS10LD9;4:4HXS10H0LSA',
+      );
+      expect(QrPayload.decode(text)!.match.toJson(), match.toJson());
+    });
+
     test('40 борда са под 500 знака', () {
       // Дотук кодът е с едри точки; границата на един QR код е 2953.
       final match = Match(
@@ -565,6 +593,11 @@ void main() {
         'BS2;3;1:P', // няма маса 3
         'BS2;1;1000:P',
         'BS2;1;1:3NS9H41',
+        'BS2;1;1:PLSA', // няма атака при пас
+        'BS2;1;1:3NS9LNA', // няма такава боя
+        'BS2;1;1:3NS9LS1',
+        'BS2;1;1:3NS9LS',
+        'BS2;1;1:3NS9LSAH20', // разменен ред
         '{"tableNumber":1,"match":{"games":[{"boardNumber":1,"passedOut":true,'
             '"hcp":-1}]}}',
       ]) {
@@ -946,6 +979,151 @@ void main() {
       expect(r.deals[3], Deal.tryParse(a));
       expect(r.invalid, {2});
       expect(r.repeated, {3});
+    });
+
+    group('експорт', () {
+      final deal = Deal.tryParse(a)!;
+      Game played({int? lead, List<Bid> bidding = const []}) => Game(
+        board: Board.auto(2),
+        contract: Contract(level: 4, suit: Suit.spade, doubled: true),
+        declarer: Direction.west,
+        tricksWon: 10,
+        deal: deal,
+        lead: lead,
+        bidding: bidding,
+      );
+      final heartKing = Deal.cardIndex(Suit.heart, 11); // на Север
+
+      test('каре: целият запис', () {
+        final text = buildPbn([
+          Match(
+            initialGames: [
+              played(
+                lead: heartKing,
+                bidding: const [
+                  Bid.pass(),
+                  Bid.pass(),
+                  Bid.bid(4, Suit.spade),
+                  Bid.double(),
+                  Bid.pass(),
+                  Bid.pass(),
+                  Bid.pass(),
+                ],
+              ),
+            ],
+          ),
+        ]);
+        expect(
+          text,
+          [
+            '% PBN 2.1',
+            '[Event "Bridge Scorer"]',
+            '[Site "?"]',
+            '[Date "?"]',
+            '[Board "2"]',
+            '[West "?"]',
+            '[North "?"]',
+            '[East "?"]',
+            '[South "?"]',
+            '[Dealer "E"]',
+            '[Vulnerable "NS"]',
+            '[Deal "$a"]',
+            '[Scoring "?"]',
+            '[Declarer "W"]',
+            '[Contract "4SX"]',
+            '[Result "10"]',
+            '[Score "NS -590"]',
+            '[Auction "E"]',
+            'Pass Pass 4S X',
+            'Pass Pass Pass',
+            '[Play "N"]',
+            'HK - - -',
+            '*',
+            '',
+            '',
+          ].join('\r\n'),
+        );
+      });
+
+      test('без анонси за друг договор и атака от друга ръка', () {
+        final text = buildPbn([
+          Match(
+            initialGames: [
+              played(
+                lead: Deal.cardIndex(Suit.spade, 12), // на Запад
+                bidding: const [
+                  Bid.bid(1, Suit.club),
+                  Bid.pass(),
+                  Bid.pass(),
+                  Bid.pass(),
+                ],
+              ),
+            ],
+          ),
+        ]);
+        expect(text, isNot(contains('[Auction')));
+        expect(text, isNot(contains('[Play')));
+      });
+
+      test('пас и борд без карти', () {
+        final text = buildPbn([
+          Match(
+            initialGames: [
+              Game.passedOut(
+                board: Board.auto(4),
+                bidding: List.filled(4, const Bid.pass()),
+              ),
+              Game(
+                board: Board.auto(3),
+                contract: Contract(
+                  level: 3,
+                  suit: Suit.noTrump,
+                  redoubled: true,
+                ),
+                declarer: Direction.south,
+                tricksWon: 9,
+                lead: heartKing,
+              ),
+            ],
+          ),
+        ]);
+        expect(
+          text.indexOf('[Board "3"]'),
+          lessThan(text.indexOf('[Board "4"]')),
+        );
+        expect(text, contains('[Contract "3NTXX"]'));
+        expect(text, contains('[Vulnerable "EW"]'));
+        expect(text, contains('[Deal "N:- - - -"]'));
+        expect(text, isNot(contains('[Play')));
+        expect(
+          text,
+          contains('[Declarer ""]\r\n[Contract "Pass"]\r\n[Result ""]'),
+        );
+        expect(text, contains('[Vulnerable "All"]'));
+        expect(text, contains('[Score "NS 0"]'));
+        expect(text, contains('[Auction "W"]\r\nPass Pass Pass Pass'));
+      });
+
+      test('отборно: двете маси, без картите на неизиграни бордове', () {
+        // Маса 2 е като след QR: картите са само на маса 1.
+        final text = buildPbn([
+          Match(initialGames: [played()])..importedDeals[7] = deal,
+          Match(initialGames: [played().withDeal(null)]),
+        ]);
+        expect('[Board "2"]'.allMatches(text), hasLength(2));
+        expect('[Deal "$a"]'.allMatches(text), hasLength(2));
+        expect('[Scoring "IMP"]'.allMatches(text), hasLength(2));
+        expect(
+          text.indexOf('[Room "Open"]'),
+          lessThan(text.indexOf('[Room "Closed"]')),
+        );
+        expect(text, isNot(contains('[Board "7"]')));
+
+        final back = parsePbn(text);
+        expect(back.deals, {2: deal});
+        expect(back.invalid, isEmpty);
+        expect(back.repeated, isEmpty);
+      });
     });
 
     test('чужд файл → нищо', () {

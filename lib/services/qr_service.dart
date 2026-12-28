@@ -6,8 +6,9 @@ import '../models/models.dart';
 ///
 /// Кодът е къс текст, за да се сканира лесно и при много бордове:
 /// `BS2;1;1:3NS9;2:4HXE10H24;3:P` – версия, маса и бордовете. Всеки борд е
-/// номер, ниво, боя (C D H S N), контра (X, XX), декларант, взятки и H + HCP;
-/// P е борд с четири паса. Анонсите и картите не се пренасят.
+/// номер, ниво, боя (C D H S N), контра (X, XX), декларант, взятки, H + HCP и
+/// L + атаката (`LHT` е ♥10); P е борд с четири паса. Анонсите и картите не се
+/// пренасят. Версиите без атака не четат код, в който има поне една.
 class QrPayload {
   final int tableNumber; // 1 или 2
   final Match match;
@@ -19,7 +20,8 @@ class QrPayload {
   static const _directions = 'NESW'; // по реда на Direction
 
   static final _gamePattern = RegExp(
-    r'^(\d+):(?:P|([1-7])([CDHSN])(X{0,2})([NESW])(\d+))(?:H(\d+))?$',
+    r'^(\d+):(?:P|([1-7])([CDHSN])(X{0,2})([NESW])(\d+))(?:H(\d+))?'
+    r'(?:L([CDHS])([2-9TJQKA]))?$',
   );
 
   String encode() => [
@@ -40,7 +42,11 @@ class QrPayload {
                   : ''}'
               '${_directions[game.declarer!.index]}${game.tricksWon}';
     return '${game.board.number}:$result'
-        '${game.hcp == null ? '' : 'H${game.hcp}'}';
+        '${game.hcp == null ? '' : 'H${game.hcp}'}'
+        '${switch (game.lead) {
+          null => '',
+          final lead => 'L${_suits[lead ~/ 13]}${Deal.ranks[lead % 13]}',
+        }}';
   }
 
   /// Връща null при чужд или повреден код и при невъзможни стойности.
@@ -78,7 +84,10 @@ class QrPayload {
     final fields = _gamePattern.firstMatch(text)!;
     final board = Board.auto(int.parse(fields[1]!));
     final hcp = fields[7] == null ? null : int.parse(fields[7]!);
-    if (fields[2] == null) return Game.passedOut(board: board, hcp: hcp);
+    if (fields[2] == null) {
+      if (fields[8] != null) throw const FormatException(); // пас с атака
+      return Game.passedOut(board: board, hcp: hcp);
+    }
     return Game(
       board: board,
       contract: Contract(
@@ -90,6 +99,12 @@ class QrPayload {
       declarer: Direction.values[_directions.indexOf(fields[5]!)],
       tricksWon: int.parse(fields[6]!),
       hcp: hcp,
+      lead: fields[8] == null
+          ? null
+          : Deal.cardIndex(
+              Suit.values[_suits.indexOf(fields[8]!)],
+              Deal.ranks.indexOf(fields[9]!),
+            ),
     );
   }
 

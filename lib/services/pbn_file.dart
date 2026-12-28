@@ -32,3 +32,24 @@ Future<PbnImport?> pickPbnFile(void Function(String message) onError) async {
   }
   return import;
 }
+
+/// Пита къде да се запише [text] като PBN файл с име [name]. Връща false при
+/// отказ и при грешка, за която [onError] е получил съобщение.
+Future<bool> savePbnFile(
+  String text,
+  String name,
+  void Function(String message) onError,
+) async {
+  try {
+    final uri = await FilePicker.saveFile(
+      // Името на мача обикновено има час, а „:“ не е позволено в Windows.
+      fileName: '${name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-')}.pbn',
+      bytes: utf8.encode(text),
+      windowsOptions: const WindowsOptions(saveExtensions: ['pbn']),
+    );
+    return uri != null;
+  } catch (e) {
+    onError('Файлът не може да се запише: $e');
+    return false;
+  }
+}

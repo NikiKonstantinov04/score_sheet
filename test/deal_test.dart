@@ -9,6 +9,7 @@ import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/deal_input_screen.dart';
 import 'package:score_sheet/screens/game_input_screen.dart';
 import 'package:score_sheet/screens/match_screen.dart';
+import 'package:score_sheet/screens/play_screen.dart';
 import 'package:score_sheet/screens/results_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/services/double_dummy.dart';
@@ -20,10 +21,33 @@ import 'package:score_sheet/widgets/deal_diagram.dart';
 import 'package:score_sheet/widgets/match_analysis.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Диалог за файл, който веднага връща [text] (null = отказ).
+/// Диалог за файл, който веднага връща [text] (null = отказ) и помни записа.
 base class FakeFilePicker extends FilePickerPlatform {
   final String? text;
   FakeFilePicker(this.text);
+
+  String? savedName;
+  String? savedText;
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    if (text == null) return null;
+    savedName = fileName;
+    savedText = utf8.decode(bytes);
+    return Uri.parse('memory:saved.pbn');
+  }
 
   @override
   Future<PlatformFile?> pickFile({
@@ -713,9 +737,86 @@ void main() {
         find.text('Взети 7, възможни 8 (-1)', findRichText: true),
         findsOneWidget,
       );
+
+      // Разиграването е с картите и договора на борда и се връща тук.
+      await tester.tap(find.text('Разиграй'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final play = tester.widget<PlayScreen>(find.byType(PlayScreen));
+      expect(play.deal, deal1);
+      expect((play.contract.level, play.contract.suit), (2, Suit.spade));
+      expect(play.declarer, Direction.west);
+      await tester.tap(find.text('Стоп'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(PlayScreen), findsNothing);
+      expect(find.byType(DealDiagram), findsOneWidget);
+
       await tester.tap(find.text('Затвори'));
       await tester.pumpAndSettle();
       expect(find.byType(DealDiagram), findsNothing);
+    });
+
+    testWidgets('„Hand“ при четири паса е без „Разиграй“', (tester) async {
+      setSize(tester, const Size(360, 740));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: kare(
+            Match(
+              initialGames: [
+                Game.passedOut(board: Board.auto(1), hcp: 19, deal: deal1),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hand'));
+      await tester.pump();
+      await waitForAnalysis(tester);
+      expect(find.byType(DealDiagram), findsOneWidget);
+      expect(find.text('Разиграй'), findsNothing);
+    });
+
+    for (final cancelled in [false, true]) {
+      testWidgets('експорт, отказ: $cancelled', (tester) async {
+        final old = FilePickerPlatform.instance;
+        final picker = FakeFilePicker(cancelled ? null : '');
+        FilePickerPlatform.instance = picker;
+        addTearDown(() => FilePickerPlatform.instance = old);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MatchScreen(
+              mode: MatchMode.singleTable,
+              existingSingleMatch: Match(initialGames: [game(1, deal: deal1)])
+                ..importedDeals[2] = deal3,
+              savedMatchId: '1',
+              savedMatchName: 'Мач 28.12.2026 16:41',
+            ),
+          ),
+        );
+        await tester.tap(find.byType(PopupMenuButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Експорт на мача (PBN)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Резултати в PBN файла: 1'),
+          cancelled ? findsNothing : findsOneWidget,
+        );
+        if (cancelled) return;
+        expect(picker.savedName, 'Мач 28.12.2026 16-41.pbn');
+        expect(picker.savedText, contains('[Deal "${deal1.toPbn()}"]'));
+        expect(picker.savedText, isNot(contains(deal3.toPbn())));
+      });
+    }
+
+    testWidgets('експорт на празен мач', (tester) async {
+      await tester.pumpWidget(MaterialApp(home: kare(Match())));
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Експорт на мача (PBN)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Няма записани бордове за експорт'), findsOneWidget);
     });
 
     testWidgets('отборно: и за двете маси', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/load_match_screen.dart';
@@ -187,6 +188,67 @@ void main() {
     state.importQr('BS2;1;1:3NS9H999999');
     await tester.pumpAndSettle();
     expect(find.text('Невалиден QR код'), findsOneWidget);
+  });
+
+  testWidgets('Маса се пренася с копиран текст', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String? clipboard;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return call.method == 'Clipboard.getData' ? {'text': ?clipboard} : null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MatchScreen(
+          mode: MatchMode.teamMatch,
+          existingTable1: Match()
+            ..addGame(game(1))
+            ..addGame(game(5)),
+          existingTable2: Match(),
+          savedMatchId: '1',
+          savedMatchName: 'Отборен',
+        ),
+      ),
+    );
+
+    Future<void> paste() async {
+      await tester.tap(find.byTooltip('Обмен на маса'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Постави копиран код');
+    }
+
+    clipboard = 'друг текст';
+    await paste();
+    expect(find.text('Копираният текст не е код на маса'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Обмен на маса'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изпрати данни');
+    await tester.tap(find.widgetWithText(ListTile, 'Маса 1'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Копирай като текст');
+    expect(clipboard, 'BS2;1;1:1SN7H20;5:1SN7H20');
+
+    // Пренесен на два реда по средата на борд.
+    clipboard = ' BS2;1;1:1SN7H2\n0;5:1SN7H20\n';
+    await paste();
+    expect(find.text('В кода: маса 1, 2 борда, от 1 до 5.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'Маса 2'));
+    await tester.pumpAndSettle();
+    final data = await StorageService.loadMatchData('1');
+    final table2 = Match.fromJson(data!['table2'] as Map<String, dynamic>);
+    expect(table2.games.map((g) => (g.board.number, g.hcp)), [
+      (1, 20),
+      (5, 20),
+    ]);
   });
 
   testWidgets('QR импорт на двете маси не губи картите', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../scoring/scoring.dart';
@@ -12,6 +13,7 @@ import '../widgets/game_colors.dart';
 import '../widgets/missing_boards.dart';
 import '../widgets/score_side.dart';
 import 'game_input_screen.dart';
+import 'play_screen.dart';
 import 'results_screen.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
@@ -170,6 +172,23 @@ class _MatchScreenState extends State<MatchScreen> {
       return;
     }
     _showMessage('Внесени раздавания: ${import.deals.length}');
+  }
+
+  /// Записва изиграните бордове в PBN файл. Картите на неизиграните остават
+  /// скрити, затова не влизат в него.
+  Future<void> _exportPbn() async {
+    _hideUndo();
+    final count = _matches.fold(0, (sum, match) => sum + match.gameCount);
+    if (count == 0) {
+      _showMessage('Няма записани бордове за експорт');
+      return;
+    }
+    final saved = await savePbnFile(
+      buildPbn(_matches),
+      _savedMatchName ?? 'Мач',
+      _showMessage,
+    );
+    if (saved) _showMessage('Резултати в PBN файла: $count');
   }
 
   /// Показва какво има във файла и какво ще се промени.
@@ -443,6 +462,20 @@ class _MatchScreenState extends State<MatchScreen> {
           ),
         ),
         actions: [
+          if (!game.isPassedOut)
+            TextButton(
+              // Прозорецът остава отдолу и се вижда пак след „Стоп“.
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => PlayScreen(
+                    deal: deal,
+                    contract: game.contract!,
+                    declarer: game.declarer!,
+                  ),
+                ),
+              ),
+              child: const Text('Разиграй'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Затвори'),
@@ -499,7 +532,7 @@ class _MatchScreenState extends State<MatchScreen> {
     final action = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('QR обмен'),
+        title: const Text('Обмен на маса'),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, 'send'),
@@ -522,6 +555,17 @@ class _MatchScreenState extends State<MatchScreen> {
                 ],
               ),
             ),
+          // На Windows няма сканиране, там това е единственият начин.
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, 'paste'),
+            child: const Row(
+              children: [
+                Icon(Icons.content_paste),
+                SizedBox(width: 12),
+                Flexible(child: Text('Постави копиран код')),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -531,6 +575,8 @@ class _MatchScreenState extends State<MatchScreen> {
       await _sendQrData();
     } else if (action == 'scan') {
       await _scanQrData();
+    } else if (action == 'paste') {
+      await _pasteCode();
     }
   }
 
@@ -571,7 +617,7 @@ class _MatchScreenState extends State<MatchScreen> {
 
     if (!mounted) return;
 
-    await showDialog<void>(
+    final copy = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('QR код за маса $table'),
@@ -604,12 +650,28 @@ class _MatchScreenState extends State<MatchScreen> {
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Копирай като текст'),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Затвори'),
           ),
         ],
       ),
     );
+    if (copy != true) return;
+    await Clipboard.setData(ClipboardData(text: qrData));
+    _showMessage('Кодът за маса $table е копиран');
+  }
+
+  Future<void> _pasteCode() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    // В кода няма интервали; програмите за съобщения може да го пренесат на
+    // няколко реда.
+    final code = (data?.text ?? '').replaceAll(RegExp(r'\s+'), '');
+    await importQr(code, invalidMessage: 'Копираният текст не е код на маса');
   }
 
   Future<void> _scanQrData() async {
@@ -621,16 +683,16 @@ class _MatchScreenState extends State<MatchScreen> {
     await importQr(scannedData);
   }
 
-  /// Внася маса от сканиран код. Кодът може да е от всеки, затова първо се
+  /// Внася маса от сканиран или копиран код. Кодът може да е от всеки, затова първо се
   /// показва какво има в него, а замяната може да се върне.
   @visibleForTesting
-  Future<void> importQr(String scannedData) async {
+  Future<void> importQr(
+    String scannedData, {
+    String invalidMessage = 'Невалиден QR код',
+  }) async {
     final payload = QrPayload.decode(scannedData);
     if (payload == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Невалиден QR код')));
-      }
+      _showMessage(invalidMessage);
       return;
     }
 
@@ -843,6 +905,7 @@ class _MatchScreenState extends State<MatchScreen> {
             onSelected: (value) {
               if (value == 'clear') _clearAllGames();
               if (value == 'pbn') _importPbn();
+              if (value == 'pbn_export') _exportPbn();
             },
             itemBuilder: (context) => [
               const PopupMenuItem(
@@ -852,6 +915,16 @@ class _MatchScreenState extends State<MatchScreen> {
                     Icon(Icons.file_open_outlined),
                     SizedBox(width: 8),
                     Flexible(child: Text('Импорт на карти (PBN)')),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'pbn_export',
+                child: Row(
+                  children: [
+                    Icon(Icons.save_alt),
+                    SizedBox(width: 8),
+                    Flexible(child: Text('Експорт на мача (PBN)')),
                   ],
                 ),
               ),
@@ -876,7 +949,7 @@ class _MatchScreenState extends State<MatchScreen> {
             IconButton(
               icon: const Icon(Icons.qr_code_2),
               onPressed: _showQrOptions,
-              tooltip: 'Обмен чрез QR код',
+              tooltip: 'Обмен на маса',
             ),
         ],
       ),
@@ -1082,11 +1155,13 @@ class _MatchScreenState extends State<MatchScreen> {
                 title: Row(
                   children: [
                     if (contract == null)
-                      const Text(
-                        'Всички пас',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
+                      const Flexible(
+                        child: Text(
+                          'Всички пас',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
                         ),
                       )
                     else ...[
