@@ -750,7 +750,7 @@ void main() {
       expect(play.deal, deal1);
       expect((play.contract.level, play.contract.suit), (2, Suit.spade));
       expect(play.declarer, Direction.west);
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(PlayScreen), findsNothing);
@@ -986,12 +986,12 @@ void main() {
       expect(await play.onSave!(started), isTrue);
       await tester.pump();
       expect((await savedMatch('singleMatch')).games.single.play, started);
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       // „Hand“ отдолу е отворен преди записа, но взема новото.
       expect((await openPlay()).saved, started);
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.text('Затвори'));
@@ -1023,6 +1023,51 @@ void main() {
         find.textContaining('Записаното разиграване е изтрито'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('„Разиграване по бордове“ от менюто на мача', (tester) async {
+      setSize(tester, const Size(400, 860));
+      final match = Match(
+        initialGames: [
+          game(1, deal: deal1, hcp: 19),
+          game(2, hcp: 20),
+          Game.passedOut(board: Board.auto(3), hcp: 20, deal: deal3),
+        ],
+      )..importedDeals[8] = deal8;
+      await tester.pumpWidget(MaterialApp(home: kare(match)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Разиграване по бордове'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await waitForAnalysis(tester);
+      // Картите на неизиграния борд 8 остават скрити.
+      expect(find.byKey(const ValueKey('board_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('board_2')), findsNothing);
+      expect(find.byKey(const ValueKey('board_8')), findsNothing);
+
+      // Предлага се изиграният договор и разиграването се пази с борда.
+      await tester.tap(find.text('Разиграй 2♠ от W'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final play = tester.widget<PlayScreen>(find.byType(PlayScreen));
+      expect((play.deal, play.board!.number), (deal1, 1));
+      expect(await play.onSave!(started), isTrue);
+      expect(match.games.first.play, started);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // При четири паса остава само оптималният договор.
+      await tester.tap(find.byKey(const ValueKey('board_3')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await waitForAnalysis(tester);
+      expect(find.text('Разиграй 2♠ от W'), findsNothing);
+      expect(find.text('Друг договор'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('други карти изтриват разиграването след предупреждение', (

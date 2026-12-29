@@ -1,15 +1,17 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/app.dart';
 import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/play_screen.dart';
 import 'package:score_sheet/screens/play_setup_screen.dart';
 import 'package:score_sheet/services/double_dummy.dart';
+import 'package:score_sheet/widgets/deal_diagram.dart';
+import 'package:score_sheet/widgets/play_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Диалог за файл, който веднага връща [text].
@@ -199,66 +201,46 @@ void main() {
       );
       addTearDown(() => FilePickerPlatform.instance = old);
 
-      Future<void> tap(Finder finder, {bool scroll = true}) async {
-        if (scroll) {
-          await tester.scrollUntilVisible(
-            finder,
-            100,
-            scrollable: find.byType(Scrollable).last,
-          );
-          await tester.pump();
-        }
-        await tester.tap(finder);
-        await settle(tester);
-      }
-
       await tester.pumpWidget(const BridgeScoreApp());
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Разиграй раздаване (DDS)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Разиграй раздаване (DDS)'));
       await tester.pumpAndSettle();
-      expect(find.text('Въведете картите'), findsOneWidget);
+      expect(find.text('Въведи картите'), findsOneWidget);
 
-      await tap(find.byTooltip('Карти от PBN файл'), scroll: false);
-      expect(find.text('Изберете договор'), findsOneWidget);
-      expect(find.byKey(const ValueKey('file_board_3')), findsOneWidget);
+      await tester.tap(find.byTooltip('Карти от PBN файл'));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('board_3')), findsOneWidget);
+      // Оптималният договор се предлага веднага.
+      expect(find.textContaining(RegExp(r'^Разиграй \d')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('board_3')));
+      await settle(tester);
+      expect(tester.widget<DealDiagram>(find.byType(DealDiagram)).deal, other);
+      final previous = find.text('Предишен');
+      await tester.ensureVisible(previous);
+      await tester.tap(previous);
+      await settle(tester);
 
-      final list = find
-          .descendant(
-            of: find.byType(PlaySetupScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.text('Декларант'),
-        100,
-        scrollable: list,
-      );
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, '6'));
+      await tester.ensureVisible(find.text('Друг договор'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Друг договор'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, '6'));
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'NT'));
-      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, 'NT'));
-      await tester.pump();
-      await tap(find.text('СТАРТ'), scroll: false);
+      await tester.tap(find.text('S').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('СТАРТ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('СТАРТ'));
+      await settle(tester);
 
       String? text(String key) =>
           tester.widget<Text>(find.byKey(ValueKey(key))).data;
+      // Всички карти са на екрана без скрол.
       Future<void> playCard(String name) async {
-        final finder = find.byKey(ValueKey('play_${card(name)}'));
-        await tester.dragUntilVisible(
-          finder,
-          find.byType(ListView).last,
-          const Offset(0, -60),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(finder);
+        await tester.tap(find.byKey(ValueKey('play_${card(name)}')));
         await settle(tester);
-        // Обратно горе, за да се виждат диаграмата и оценката.
-        await tester.drag(find.byType(ListView).last, const Offset(0, 2000));
-        await tester.pumpAndSettle();
       }
 
       expect(find.byType(PlayScreen), findsOneWidget);
@@ -266,9 +248,10 @@ void main() {
       await playCard('♥K');
       expect(text('last_card'), 'Запад ♥K: подарява 1 взятка');
       expect(text('expected'), '13 (+1)');
-      // Север трябва да отговори на купата – другите карти не се предлагат.
-      expect(find.byKey(ValueKey('play_${card('♣A')}')), findsNothing);
-      expect(find.byKey(ValueKey('play_${card('♥2')}')), findsOneWidget);
+      // Север трябва да отговори на купата – другите карти не се играят.
+      await playCard('♣A');
+      expect(text('expected'), '13 (+1)');
+      expect(text('last_card'), 'Запад ♥K: подарява 1 взятка');
 
       await tester.tap(find.byIcon(Icons.chevron_left));
       await settle(tester);
@@ -292,9 +275,9 @@ void main() {
       for (final name in ['♠7', '♠2', '♠A']) {
         await playCard(name);
       }
-      expect(find.text('NS 1\nEW 0'), findsOneWidget);
+      expect((text('tricks_ns'), text('tricks_ew')), ('1', '0'));
 
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await settle(tester);
       expect(find.byType(PlaySetupScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -342,10 +325,7 @@ void main() {
         tester.widget<Text>(find.byKey(ValueKey(key))).data;
 
     Future<void> playCard(WidgetTester tester, String name) async {
-      final finder = find.byKey(ValueKey('play_${card(name)}'));
-      await tester.ensureVisible(finder);
-      await tester.pumpAndSettle();
-      await tester.tap(finder);
+      await tester.tap(find.byKey(ValueKey('play_${card(name)}')));
       await settle(tester);
     }
 
@@ -377,7 +357,7 @@ void main() {
       await settle(tester);
       expect(find.text('На ход: Запад'), findsOneWidget);
       // Без промени излизането не пита.
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Отдолу'), findsOneWidget);
     });
@@ -422,7 +402,7 @@ void main() {
       await settle(tester);
       expect(stored.last, isEmpty);
       expect(find.byTooltip('Изтрий записаното разиграване'), findsNothing);
-      await tester.tap(find.text('Стоп'));
+      await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Отдолу'), findsOneWidget);
     });
@@ -436,7 +416,7 @@ void main() {
       testWidgets('изход с промени: $button, успех: $succeeds', (tester) async {
         final stored = await open(tester, lead: '♥K', succeeds: succeeds);
         await playCard(tester, '♥2');
-        await tester.tap(find.text('Стоп'));
+        await tester.pageBack();
         await settle(tester);
         expect(find.text('Незаписани промени'), findsOneWidget);
         await tester.tap(find.text(button));
@@ -456,15 +436,19 @@ void main() {
         );
       }
       await open(tester, saved: state.cards.sublist(0, 6));
-      expect(find.text('2 / 13'), findsOneWidget);
+      expect(find.text('Взятка 2 / 13'), findsOneWidget);
       await open(tester, saved: state.cards);
-      expect(find.text('1 / 13'), findsOneWidget);
+      expect(find.text('Взятка 1 / 13'), findsOneWidget);
+      await tester.tap(find.byTooltip('Анонси и изиграни взятки'));
+      await tester.pumpAndSettle();
       expect(find.text('Изиграни взятки'), findsOneWidget);
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pumpAndSettle();
       for (var i = 0; i < 4; i++) {
         await tester.tap(find.byIcon(Icons.chevron_right));
         await settle(tester);
       }
-      expect(find.text('2 / 13'), findsOneWidget);
+      expect(find.text('Взятка 2 / 13'), findsOneWidget);
     });
 
     testWidgets('без борд няма запис', (tester) async {
@@ -496,23 +480,194 @@ void main() {
     var state = play(slam, Direction.south);
     while (!state.isFinished) {
       final next = List.generate(52, (i) => i).firstWhere(state.isLegal);
-      final finder = find.byKey(ValueKey('play_$next'));
-      await tester.ensureVisible(finder);
-      await tester.pumpAndSettle();
-      await tester.tap(finder);
+      await tester.tap(find.byKey(ValueKey('play_$next')));
       await settle(tester);
       state = state.play(next);
     }
-    await tester.drag(find.byType(ListView), const Offset(0, 3000));
-    await tester.pumpAndSettle();
     final over = state.overContract(state.declarerTricks);
     expect(
       find.textContaining(
-        over >= 0 ? 'договорът е изпълнен' : 'договорът е паднал',
+        over >= 0 ? 'Договорът е изпълнен' : 'Договорът е паднал',
       ),
       findsOneWidget,
     );
-    expect(find.text('NS ${state.nsTricks}\nEW ${state.ewTricks}'), findsOne);
+    String? tricks(String side) =>
+        tester.widget<Text>(find.byKey(ValueKey('tricks_$side'))).data;
+    expect(tricks('ns'), '${state.nsTricks}');
+    expect(tricks('ew'), '${state.ewTricks}');
     expect(tester.takeException(), isNull);
+  });
+
+  group('Маса и анимации', () {
+    Future<void> open(
+      WidgetTester tester, {
+      List<int> saved = const [],
+      List<Bid> bidding = const [],
+      Size size = const Size(360, 640),
+      bool disableAnimations = false,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: disableAnimations),
+            child: child!,
+          ),
+          home: PlayScreen(
+            deal: deal,
+            contract: slam,
+            declarer: Direction.south,
+            board: Board.auto(2),
+            bidding: bidding,
+            saved: saved,
+          ),
+        ),
+      );
+      await settle(tester);
+    }
+
+    final trick = ['♠5', '♠7', '♠2', '♠A'].map(card).toList();
+    Finder onTable(String name) => find.byKey(ValueKey('trick_${card(name)}'));
+    // Центърът на картата в координатите на масата.
+    Offset place(WidgetTester tester, String name) {
+      final table = tester.getRect(find.byType(PlayTable));
+      final scale = table.width / PlayTable.size.width;
+      final face = find.descendant(
+        of: onTable(name),
+        matching: find.byType(DecoratedBox),
+      );
+      return (tester.getCenter(face) - table.topLeft) / scale;
+    }
+
+    double opacity(WidgetTester tester, String name) => tester
+        .widget<Opacity>(
+          find.descendant(of: onTable(name), matching: find.byType(Opacity)),
+        )
+        .opacity;
+
+    testWidgets('картата долита, а взятката отива при победителя', (
+      tester,
+    ) async {
+      await open(tester, saved: trick.sublist(0, 3));
+      await tester.tap(find.byKey(ValueKey('play_${trick.last}')));
+      await tester.pump();
+      final start = place(tester, '♠A');
+      await tester.pump(const Duration(milliseconds: 400));
+      final landed = place(tester, '♠A');
+      expect(start.dy, greaterThan(landed.dy + 40)); // от ръката на Юг
+      expect(opacity(tester, '♠5'), 1); // взятката още се вижда
+      await settle(tester);
+      expect(opacity(tester, '♠5'), 0);
+      expect(place(tester, '♠5').dy, greaterThan(landed.dy + 40));
+
+      // „Назад“ и повторно отваряне показват картите без движение.
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.pump();
+      expect(onTable('♠A'), findsNothing);
+      expect(opacity(tester, '♠5'), 1);
+      await settle(tester);
+    });
+
+    testWidgets('при изключени анимации взятката остава на масата', (
+      tester,
+    ) async {
+      await open(tester, saved: trick.sublist(0, 3), disableAnimations: true);
+      await tester.tap(find.byKey(ValueKey('play_${trick.last}')));
+      await settle(tester);
+      expect(opacity(tester, '♠5'), 1);
+    });
+
+    testWidgets('стрелките, „В началото“ и автоматичното пускане', (
+      tester,
+    ) async {
+      await open(tester, saved: trick);
+      expect(find.text('Взятка 2 / 13'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle(tester);
+      expect(find.text('На ход: Юг'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(tester);
+      expect(find.text('Взятка 2 / 13'), findsOneWidget);
+      // Няма карта напред – не прави нищо.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(tester);
+
+      await tester.tap(find.byTooltip('В началото'));
+      await settle(tester);
+      expect(find.text('На ход: Запад'), findsOneWidget);
+      await tester.tap(find.byTooltip('Пусни сам'));
+      await tester.pump();
+      expect(find.text('На ход: Север'), findsOneWidget);
+      expect(find.byTooltip('Пауза'), findsOneWidget);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 1500));
+      }
+      // Стига края на линията и спира само.
+      expect(find.byTooltip('Пусни сам'), findsOneWidget);
+      await settle(tester);
+      expect(find.text('Взятка 2 / 13'), findsOneWidget);
+    });
+
+    testWidgets('DD скрива оценките, картите пак се играят', (tester) async {
+      await open(tester);
+      expect(find.byKey(const ValueKey('expected')), findsOneWidget);
+      expect(find.text('='), findsWidgets);
+      await tester.tap(find.text('DD'));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('expected')), findsNothing);
+      expect(find.text('='), findsNothing);
+      await tester.tap(find.byKey(ValueKey('play_${card('♥K')}')));
+      await settle(tester);
+      expect(find.textContaining('подарява'), findsNothing);
+      expect(find.text('На ход: Север'), findsOneWidget);
+    });
+
+    for (final size in const [Size(360, 640), Size(1366, 768)]) {
+      testWidgets('всяка боя е на свой ред при ${size.width}', (tester) async {
+        await open(tester, size: size); // Запад: ♠543 ♥KT43 ♦KT5 ♣862
+        double row(Key key) => tester.getCenter(find.byKey(key)).dy;
+        final rows = <double>[];
+        for (final (suit, name) in const [
+          (Suit.spade, '♠5'),
+          (Suit.heart, '♥K'),
+          (Suit.diamond, '♦K'),
+          (Suit.club, '♣8'),
+        ]) {
+          rows.add(row(ValueKey('suit_${suit.name}')));
+          expect(row(ValueKey('play_${card(name)}')), closeTo(rows.last, 1));
+        }
+        expect(rows, [...rows]..sort());
+        expect(rows.toSet(), hasLength(4));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('анонсите са в колоната на дилъра', (tester) async {
+      // Борд 2: дилър е Изток.
+      await open(
+        tester,
+        bidding: const [Bid.pass(), Bid.bid(6, Suit.noTrump), Bid.pass()],
+      );
+      await tester.tap(find.byTooltip('Анонси и изиграни взятки'));
+      await tester.pumpAndSettle();
+      final table = find.byType(Table);
+      Offset at(String text) => tester.getCenter(
+        find.descendant(of: table, matching: find.text(text)).first,
+      );
+      expect(at('P').dx, at('E').dx);
+      expect(at('6NT').dx, at('S').dx);
+    });
+
+    testWidgets('на широк екран се играе и от диаграмата', (tester) async {
+      await open(tester, size: const Size(1366, 768));
+      await tester.tap(find.byKey(ValueKey('table_${card('♥K')}')));
+      await settle(tester);
+      expect(find.text('На ход: Север'), findsOneWidget);
+      expect(find.text('Изиграни взятки'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

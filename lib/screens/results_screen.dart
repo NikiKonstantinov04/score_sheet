@@ -365,22 +365,8 @@ class ResultsScreen extends StatelessWidget {
   /// Анализът се показва само за изиграни бордове с въведени карти.
   Widget? _buildAnalysis() {
     final matches = [?singleMatch, ?table1, ?table2];
-    final games = <AnalysedGame>[];
-    for (final (index, match) in matches.indexed) {
-      for (final game in match.games) {
-        final number = game.board.number;
-        final deal = matches.map((m) => m.dealFor(number)).nonNulls.firstOrNull;
-        if (deal == null) continue;
-        final table = mode == MatchMode.teamMatch ? index + 1 : null;
-        games.add(AnalysedGame(game, deal, table: table));
-      }
-    }
+    final games = analysedGames(matches);
     if (games.isEmpty) return null;
-    // Двете маси на един борд са една до друга.
-    games.sort((a, b) {
-      final byBoard = a.game.board.number.compareTo(b.game.board.number);
-      return byBoard != 0 ? byBoard : (a.table ?? 0).compareTo(b.table ?? 0);
-    });
     final onPlay = this.onPlay;
     return MatchAnalysis(
       games: games,

@@ -12,10 +12,12 @@ import '../services/storage_service.dart';
 import '../widgets/contract_text.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/game_colors.dart';
+import '../widgets/match_analysis.dart';
 import '../widgets/missing_boards.dart';
 import '../widgets/score_side.dart';
 import 'game_input_screen.dart';
 import 'play_screen.dart';
+import 'play_setup_screen.dart';
 import 'results_screen.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
@@ -581,6 +583,27 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  /// Менюто с изиграните бордове с карти. Картите на неизиграните остават
+  /// скрити.
+  void _playBoards() {
+    _hideUndo();
+    final matches = _matches.toList();
+    final games = analysedGames(matches);
+    if (games.isEmpty) {
+      _showMessage('Няма изигран борд с въведени карти');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => PlaySetupScreen(
+          games: games,
+          onPlay: (g) =>
+              _openPlay(matches[(g.table ?? 1) - 1], g.game.board.number),
+        ),
+      ),
+    );
+  }
+
   /// Отваря разиграването на записан борд. Играта се взема от мача сега, а не
   /// от екрана отдолу, защото може вече да има ново записано разиграване.
   void _openPlay(Match match, int boardNumber) {
@@ -593,6 +616,8 @@ class _MatchScreenState extends State<MatchScreen> {
           deal: deal,
           contract: game.contract!,
           declarer: game.declarer!,
+          board: game.board,
+          bidding: game.bidding,
           lead: game.lead,
           saved: game.play,
           onSave: (cards) => _savePlay(match, boardNumber, deal, cards),
@@ -1164,11 +1189,22 @@ class _MatchScreenState extends State<MatchScreen> {
         actions: [
           PopupMenuButton<String>(
             onSelected: (value) {
+              if (value == 'play') _playBoards();
               if (value == 'clear') _clearAllGames();
               if (value == 'pbn') _importPbn();
               if (value == 'pbn_export') _exportPbn();
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'play',
+                child: Row(
+                  children: [
+                    Icon(Icons.style_outlined),
+                    SizedBox(width: 8),
+                    Flexible(child: Text('Разиграване по бордове')),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'pbn',
                 child: Row(

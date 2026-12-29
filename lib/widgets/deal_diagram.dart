@@ -110,7 +110,7 @@ class DealDiagram extends StatelessWidget {
       ];
     }
     return DiagramBox(
-      child: Column(children: [_label(context, 'Par'), ...lines]),
+      child: Column(children: [_label(context, 'Оптимум'), ...lines]),
     );
   }
 

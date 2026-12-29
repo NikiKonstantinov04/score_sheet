@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../scoring/scoring.dart';
 import '../services/double_dummy.dart';
+import 'board_picker.dart';
 import 'contract_text.dart';
 import 'deal_diagram.dart';
 import 'game_colors.dart';
@@ -21,6 +22,31 @@ class AnalysedGame {
     final difference = game.nsScore - parScore;
     return scoreToImps(table == 2 ? -difference : difference);
   }
+}
+
+/// Изиграните бордове с известни карти по ред: [matches] е мачът в каре или
+/// двете маси при отборно.
+List<AnalysedGame> analysedGames(List<Match> matches) {
+  final games = [
+    for (final (index, match) in matches.indexed)
+      for (final game in match.games)
+        if (matches
+                .map((m) => m.dealFor(game.board.number))
+                .nonNulls
+                .firstOrNull
+            case final deal?)
+          AnalysedGame(
+            game,
+            deal,
+            table: matches.length > 1 ? index + 1 : null,
+          ),
+  ];
+  // Двете маси на един борд са една до друга.
+  games.sort((a, b) {
+    final byBoard = a.game.board.number.compareTo(b.game.board.number);
+    return byBoard != 0 ? byBoard : (a.table ?? 0).compareTo(b.table ?? 0);
+  });
+  return games;
 }
 
 /// Диаграма на избрания борд и сравнение на всички с най-добрата игра
@@ -169,55 +195,6 @@ class _MatchAnalysisState extends State<MatchAnalysis>
   /// Номерата на бордовете, „Предишен“ и „Следващ“ и диаграмата на избрания.
   Widget _buildDiagram(ThemeData theme) {
     final colors = theme.colorScheme;
-    final index = _numbers.indexOf(_selected);
-
-    Widget numberButton(int number) {
-      final selected = number == _selected;
-      return Semantics(
-        button: true,
-        selected: selected,
-        label: 'Борд $number',
-        excludeSemantics: true,
-        onTap: () => setState(() => _selected = number),
-        child: Material(
-          key: ValueKey('board_$number'),
-          color: selected ? colors.primary : colors.surfaceContainerLowest,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: BorderSide(
-              color: selected ? colors.primary : colors.outlineVariant,
-            ),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setState(() => _selected = number),
-            child: SizedBox.square(
-              dimension: 40,
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    '$number',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: selected ? colors.onPrimary : colors.onSurface,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    VoidCallback? step(int delta) {
-      final next = index + delta;
-      return next < 0 || next >= _numbers.length
-          ? null
-          : () => setState(() => _selected = _numbers[next]);
-    }
 
     return Card(
       key: _diagramKey,
@@ -232,37 +209,12 @@ class _MatchAnalysisState extends State<MatchAnalysis>
         child: Column(
           spacing: 12,
           children: [
-            if (_numbers.length > 1) ...[
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                alignment: WrapAlignment.center,
-                children: [for (final n in _numbers) numberButton(n)],
+            if (_numbers.length > 1)
+              BoardPicker(
+                numbers: _numbers,
+                selected: _selected,
+                onSelected: (number) => setState(() => _selected = number),
               ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: step(-1),
-                        icon: const Icon(Icons.chevron_left),
-                        label: const Text('Предишен'),
-                      ),
-                    ),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: step(1),
-                        icon: const Icon(Icons.chevron_right),
-                        iconAlignment: IconAlignment.end,
-                        label: const Text('Следващ'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
             DealDiagram(
               deal: _boards[_selected]!.deal,
               board: _boards[_selected]!.game.board,

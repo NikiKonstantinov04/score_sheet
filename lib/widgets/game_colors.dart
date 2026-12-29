@@ -6,7 +6,8 @@ import '../models/models.dart';
 Color _shade(BuildContext context, MaterialColor color, {int light = 700}) =>
     color[Theme.of(context).brightness == Brightness.dark ? 400 : light]!;
 
-Color positiveColor(BuildContext context) => _shade(context, Colors.green);
+Color positiveColor(BuildContext context) =>
+    _shade(context, Colors.green, light: 800);
 
 /// Отрицателен резултат, паднали взятки и контра.
 Color negativeColor(BuildContext context) => _shade(context, Colors.red);
@@ -23,12 +24,14 @@ Color? signColor(BuildContext context, int value) => value > 0
     ? negativeColor(context)
     : null;
 
-Color suitColor(BuildContext context, Suit suit) => switch (suit) {
-  Suit.club => _shade(context, Colors.grey, light: 800),
-  Suit.diamond => _shade(context, Colors.orange, light: 800),
-  Suit.heart => _shade(context, Colors.red),
-  Suit.spade || Suit.noTrump =>
-    Theme.of(context).brightness == Brightness.dark
-        ? Colors.white
-        : Colors.black,
-};
+/// [brightness] е за карта, която е бяла и в тъмна тема.
+Color suitColor(BuildContext context, Suit suit, {Brightness? brightness}) {
+  final dark = (brightness ?? Theme.of(context).brightness) == Brightness.dark;
+  return switch (suit) {
+    Suit.club => dark ? Colors.grey.shade400 : Colors.grey.shade800,
+    // По-тъмно от Colors.orange, за да се чете върху светъл фон (4,5:1).
+    Suit.diamond => dark ? Colors.orange.shade400 : const Color(0xFFBF4800),
+    Suit.heart => dark ? Colors.red.shade400 : Colors.red.shade700,
+    Suit.spade || Suit.noTrump => dark ? Colors.white : Colors.black,
+  };
+}
