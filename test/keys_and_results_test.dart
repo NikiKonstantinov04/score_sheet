@@ -37,7 +37,7 @@ void main() {
     setSize(tester, const Size(1366, 768));
     await tester.pumpWidget(const BridgeScoreApp());
     await tester.pumpAndSettle();
-    await click(tester, find.text('Започни нов мач'));
+    await click(tester, find.text('Каре'));
     await click(tester, find.text('ДОБАВИ БОРД'));
     // Enter приема името на мача.
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -118,9 +118,9 @@ void main() {
     expect(find.text('ДОБАВИ БОРД'), findsOneWidget);
 
     await press(tester, LogicalKeyboardKey.escape);
-    expect(find.text('Започни нов мач'), findsOneWidget);
+    expect(find.text('Нов мач'), findsOneWidget);
     await press(tester, LogicalKeyboardKey.escape); // на началния нищо
-    expect(find.text('Започни нов мач'), findsOneWidget);
+    expect(find.text('Нов мач'), findsOneWidget);
   });
 
   Match lost(int board) => Match()

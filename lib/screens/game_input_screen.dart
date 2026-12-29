@@ -889,7 +889,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   List<Widget> _buildContract(ThemeData theme) => [
     _buildLabel(theme, 'Договор'),
+    // Явни отстъпи: на Windows бутоните нямат поле около себе си.
+    const SizedBox(height: 4),
     LevelChips(selected: _passedOut ? null : _level, onSelected: _setLevel),
+    const SizedBox(height: 6),
     SuitChips(
       selected: _suit,
       onSelected: (suit) {
@@ -897,6 +900,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
         _setPassedOut(false);
       },
     ),
+    const SizedBox(height: 6),
     ChipRow(
       children: [
         FilterChip(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/models/models.dart';
+import 'package:score_sheet/screens/home_screen.dart';
 import 'package:score_sheet/screens/load_match_screen.dart';
 import 'package:score_sheet/screens/match_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
@@ -472,8 +473,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: LoadMatchScreen()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Преименувай'));
+    await tester.tap(find.byTooltip('Още действия'));
     await tester.pumpAndSettle();
+    await tapText(tester, 'Преименувай');
     await tester.enterText(find.byType(TextField), 'Нов');
     await tapText(tester, 'Запази');
     expect(find.text('Нов'), findsOneWidget);
@@ -484,6 +486,125 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, 'Отказ');
     expect(find.text('Нов'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<void> saveTeam(String id, Match table1, Match table2) =>
+      StorageService.saveMatch(
+        id: id,
+        mode: MatchMode.teamMatch,
+        singleMatch: null,
+        table1: table1,
+        table2: table2,
+        name: 'Отбори $id',
+      );
+
+  Game down(int board) => Game(
+    board: Board.auto(board),
+    contract: Contract(level: 1, suit: Suit.spade),
+    declarer: Direction.north,
+    tricksWon: 6,
+    hcp: 20,
+  );
+
+  test('Запазените мачове носят брой бордове и резултат', () async {
+    await save(Match(initialGames: [game(1), down(3)]));
+    // +80 на маса 1 и -50 на маса 2 са 130 = 4 IMP; борд 2 и 5 са само на една.
+    await saveTeam(
+      '2',
+      Match(initialGames: [game(1), game(2)]),
+      Match(initialGames: [down(1), game(5)]),
+    );
+    await saveTeam('3', Match(initialGames: [game(1)]), Match());
+    await saveTeam('4', Match(), Match());
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'match_5',
+      '{"id":"5","name":"Без данни","mode":"singleTable",'
+          '"savedAt":"2026-12-01T10:00:00.000"}',
+    );
+
+    final all = {
+      for (final info in await StorageService.getAllSavedMatches())
+        info.id: (info.boards, info.imps),
+    };
+    expect(all, {
+      '1': (2, 0), // +80 = 2 IMP и -50 = -2 IMP
+      '2': (3, 4),
+      '3': (1, null),
+      '4': (0, null),
+      '5': (null, null),
+    });
+  });
+
+  testWidgets('Начален екран: последният мач и броят се обновяват', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'match_0': '{oops'});
+    await save(Match(initialGames: [game(1)]));
+    await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Каре • 1 борд'), findsOneWidget);
+    expect(find.text('+2'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget); // и повреденият се брои
+
+    // Борд, изтрит в мача, се вижда след връщане.
+    await tapText(tester, 'Продължи последния мач');
+    await tester.drag(find.byType(Dismissible), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изтрий');
+    expect(find.text('Върни'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Върни'), findsNothing);
+    expect(find.text('Каре • 0 борда'), findsOneWidget);
+    expect(find.text('+2'), findsNothing);
+
+    // Изтриване от списъка маха картата.
+    await tapText(tester, 'Запазени мачове');
+    await tester.tap(find.byTooltip('Още действия').first);
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изтрий');
+    await tapText(tester, 'Изтрий');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Продължи последния мач'), findsNothing);
+    expect(find.text('Върни'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Запазени: изтриване с „Върни“, филтър и ново име след връщане', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await save(Match(initialGames: [game(5)]));
+    await tester.pumpWidget(const MaterialApp(home: LoadMatchScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Всички'), findsNothing); // само един режим
+
+    await tester.drag(find.byType(Dismissible), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изтрий');
+    expect(find.text('Няма запазени мачове'), findsOneWidget);
+    await tapText(tester, 'Върни');
+    expect(find.text('Стар'), findsOneWidget);
+    expect(await savedBoards(), [5]);
+
+    await saveTeam('2', Match(initialGames: [game(1)]), Match());
+    await StorageService.renameMatch('1', 'Нов');
+    await tapText(tester, 'Стар');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Нов'), findsOneWidget);
+    expect(find.text('Отбори 2'), findsOneWidget);
+    await tapText(tester, 'Отборно');
+    expect(find.text('Нов'), findsNothing);
+    expect(find.text('Отбори 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

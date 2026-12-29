@@ -203,9 +203,9 @@ void main() {
 
       await tester.pumpWidget(const BridgeScoreApp());
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Разиграй раздаване (DDS)'));
+      await tester.ensureVisible(find.text('Разиграй раздаване'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Разиграй раздаване (DDS)'));
+      await tester.tap(find.text('Разиграй раздаване'));
       await tester.pumpAndSettle();
       expect(find.text('Въведи картите'), findsOneWidget);
 

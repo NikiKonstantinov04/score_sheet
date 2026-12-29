@@ -5,33 +5,69 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/match.dart';
 import '../scoring/scoring.dart';
 
-/// Метаданни за запазен мач.
+/// Запазен мач накратко – за списъка и началния екран.
 class SavedMatchInfo {
   final String id;
   final String name;
   final MatchMode mode;
   final DateTime savedAt;
 
-  SavedMatchInfo({
+  /// Въведените бордове (в отборно – поне на едната маса); null при повреден
+  /// запис.
+  final int? boards;
+
+  /// Общият IMP за NS в каре и за отбор A в отборно; null, ако още няма
+  /// нито един борд с IMP.
+  final int? imps;
+
+  const SavedMatchInfo({
     required this.id,
     required this.name,
     required this.mode,
     required this.savedAt,
+    required this.boards,
+    required this.imps,
   });
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'mode': mode.name,
-    'savedAt': savedAt.toIso8601String(),
-  };
+  /// Мачът не може да се прочете – остава в списъка, за да може да се изтрие.
+  bool get isCorrupt => boards == null;
 
-  factory SavedMatchInfo.fromJson(Map<String, dynamic> json) => SavedMatchInfo(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    mode: MatchMode.values.byName(json['mode'] as String),
-    savedAt: DateTime.parse(json['savedAt'] as String),
-  );
+  /// [json] е целият запис, заедно с данните на мача.
+  factory SavedMatchInfo.fromJson(Map<String, dynamic> json) {
+    final mode = MatchMode.values.byName(json['mode'] as String);
+    int? boards;
+    int? imps;
+    try {
+      final data = json['matchData'] as Map<String, dynamic>;
+      Match match(String key) =>
+          Match.fromJson(data[key] as Map<String, dynamic>);
+      if (mode == MatchMode.singleTable) {
+        final single = match('singleMatch');
+        if (single.gameCount > 0) {
+          imps = MatchScoring.single(single).getTotalImps(perspectiveNS: true);
+        }
+        boards = single.gameCount;
+      } else {
+        final team = TeamMatch(
+          table1: match('table1'),
+          table2: match('table2'),
+        );
+        final common = team.table1.gameCount - team.missingOnTable2.length;
+        if (common > 0) imps = team.getTotalImpsForTeamA();
+        boards = team.table1.gameCount + team.missingOnTable1.length;
+      }
+    } catch (_) {
+      // Името и датата се виждат, но мачът е отбелязан като повреден.
+    }
+    return SavedMatchInfo(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      mode: mode,
+      savedAt: DateTime.parse(json['savedAt'] as String),
+      boards: boards,
+      imps: imps,
+    );
+  }
 }
 
 /// Сервиз за запазване и зареждане на мачове.
@@ -71,7 +107,7 @@ class StorageService {
     return effectiveId;
   }
 
-  /// Зарежда списък с всички запазени мачове.
+  /// Всички запазени мачове, последно променените първи.
   static Future<List<SavedMatchInfo>> getAllSavedMatches() async {
     final prefs = await SharedPreferences.getInstance();
     final keys = prefs.getKeys().where((k) => k.startsWith(_matchPrefix));
@@ -90,11 +126,13 @@ class StorageService {
             name: 'Повреден запис',
             mode: MatchMode.singleTable,
             savedAt: DateTime.fromMillisecondsSinceEpoch(0),
+            boards: null,
+            imps: null,
           ),
         );
       }
     }
-    return list;
+    return list..sort((a, b) => b.savedAt.compareTo(a.savedAt));
   }
 
   /// Зарежда данните на конкретен мач по id.
@@ -117,9 +155,18 @@ class StorageService {
     await prefs.setString(key, jsonEncode({...map, 'name': name}));
   }
 
-  /// Изтрива мач по id.
-  static Future<void> deleteMatch(String id) async {
+  /// Изтрива мач по id и връща записа му за [restoreMatch].
+  static Future<String?> deleteMatch(String id) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('$_matchPrefix$id');
+    final key = '$_matchPrefix$id';
+    final entry = prefs.getString(key);
+    await prefs.remove(key);
+    return entry;
+  }
+
+  /// Връща изтрит мач точно както е бил.
+  static Future<void> restoreMatch(String id, String entry) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_matchPrefix$id', entry);
   }
 }

@@ -5,6 +5,7 @@ import 'package:score_sheet/app.dart';
 import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/results_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
+import 'package:score_sheet/services/theme_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -15,17 +16,32 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Bridge Scorer'), findsOneWidget);
-    expect(find.text('Изберете режим на игра'), findsOneWidget);
     expect(find.text('Каре'), findsOneWidget);
     expect(find.text('Отборно'), findsOneWidget);
-    expect(find.text('Започни нов мач'), findsOneWidget);
+    // Без запазени мачове няма какво да се продължи.
+    expect(find.text('Продължи последния мач'), findsNothing);
+  });
+
+  testWidgets('Темата се избира от менюто', (tester) async {
+    addTearDown(() => ThemeService.themeMode.value = ThemeMode.system);
+    await tester.pumpWidget(const BridgeScoreApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Тема'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Тъмна тема'));
+    await tester.pumpAndSettle();
+    expect(ThemeService.themeMode.value, ThemeMode.dark);
+    expect(
+      Theme.of(tester.element(find.text('Каре'))).brightness,
+      Brightness.dark,
+    );
   });
 
   testWidgets('Каре: отваря екрана на мача', (tester) async {
     await tester.pumpWidget(const BridgeScoreApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Започни нов мач'));
+    await tester.tap(find.text('Каре'));
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(AppBar, 'Каре'), findsOneWidget);
@@ -42,7 +58,7 @@ void main() {
 
     await tester.pumpWidget(const BridgeScoreApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Започни нов мач'));
+    await tester.tap(find.text('Каре'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ДОБАВИ БОРД'));
     await tester.pumpAndSettle();
@@ -110,8 +126,6 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Отборно'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Започни нов мач'));
     await tester.pumpAndSettle();
 
     expect(find.text('Отборен мач'), findsOneWidget);

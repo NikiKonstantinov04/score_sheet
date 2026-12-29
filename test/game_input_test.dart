@@ -228,6 +228,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final density in [VisualDensity.standard, VisualDensity.compact]) {
+    testWidgets('Има разстояние между редовете с бутони ($density)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desktop = density == VisualDensity.compact;
+      await tester.pumpWidget(
+        MaterialApp(
+          // Както е в приложението на телефон и на Windows.
+          theme: ThemeData(
+            platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
+            visualDensity: density,
+          ),
+          home: const GameInputScreen(showHcpField: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = [
+        tester.getRect(find.text('Договор')),
+        tester.getRect(level(1)),
+        tester.getRect(find.widgetWithText(ChoiceChip, Suit.spade.symbol)),
+        tester.getRect(find.widgetWithText(FilterChip, 'Контра')),
+      ];
+      for (var i = 1; i < rows.length; i++) {
+        expect(
+          rows[i].top - rows[i - 1].bottom,
+          greaterThanOrEqualTo(i == 1 ? 4 : 6),
+          reason: 'ред $i',
+        );
+      }
+    });
+  }
+
   testWidgets('Резултатите показват „Пас“ в двата режима', (tester) async {
     Match passed(int? hcp) =>
         Match()..addGame(Game.passedOut(board: Board.auto(1), hcp: hcp));
