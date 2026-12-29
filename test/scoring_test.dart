@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/models/bid.dart';
 import 'package:score_sheet/models/match.dart';
@@ -6,6 +8,7 @@ import 'package:score_sheet/models/contract.dart';
 import 'package:score_sheet/models/deal.dart';
 import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
+import 'package:score_sheet/models/play.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/scoring/kare.dart';
 import 'package:score_sheet/services/pbn.dart';
@@ -553,6 +556,15 @@ void main() {
       expect(QrPayload.decode(text)!.match.games, hasLength(40));
     });
 
+    test('каре е маса 0 и пренася HCP', () {
+      const text = 'BS2;0;1:3NS9H25;2:PH18';
+      final back = QrPayload.decode(text)!;
+      expect(back.isKare, isTrue);
+      expect(back.match.games.map((g) => g.hcp), [25, 18]);
+      expect(back.encode(), text);
+      expect(QrPayload.decode('BS2;1;1:P')!.isKare, isFalse);
+    });
+
     test('чете кода на старата версия', () {
       final back = QrPayload.decode(
         '{"tableNumber":1,"match":{"games":[{"boardNumber":3,"contract":'
@@ -591,6 +603,8 @@ void main() {
         'BS2;1', // без бордове би изтрил масата
         '{"tableNumber":1,"match":{}}',
         'BS2;3;1:P', // няма маса 3
+        'BS2;-1;1:P',
+        'BS2;0', // каре без бордове
         'BS2;1;1000:P',
         'BS2;1;1:3NS9H41',
         'BS2;1;1:PLSA', // няма атака при пас
@@ -927,6 +941,360 @@ void main() {
       final passed = Game.passedOut(board: Board.auto(4), hcp: 23);
       expect(passed.withDeal(deal).isPassedOut, isTrue);
       expect(passed.withDeal(deal).withDeal(null).toJson(), passed.toJson());
+    });
+  });
+
+  group('Записано разиграване', () {
+    // 6NT от Юг: ♥K се взема от Юг, после ♠A, ♠3, ♠7, ♠2 и ♠8, ♠4.
+    final deal = Deal.tryParse(
+      'N:7.62.A74.AKQJT54 QJ62.9875.986.93 AKT98.AQJ.QJ32.7 543.KT43.KT5.862',
+    )!;
+    const s = 39; // първата пика
+    const cards = [37, 26, 29, 38, s + 12, s + 1, s + 5, s + 0, s + 6, s + 2];
+    Game played({
+      List<int> play = cards,
+      int tricks = 12,
+      int? lead = 37,
+      int board = 1,
+    }) => Game(
+      board: Board.auto(board),
+      contract: Contract(level: 6, suit: Suit.noTrump),
+      declarer: Direction.south,
+      tricksWon: tricks,
+      hcp: 27,
+      deal: deal,
+      lead: lead,
+      play: play,
+    );
+
+    test('запис и четене; старите записи са без него', () {
+      final json = jsonDecode(jsonEncode(played().toJson()));
+      expect(Game.fromJson(json as Map<String, dynamic>).play, cards);
+      final old = played(play: const []).toJson();
+      expect(old.containsKey('play'), isFalse);
+      expect(Game.fromJson(old).play, isEmpty);
+    });
+
+    test('невъзможна поредица се чете като празна, бордът остава', () {
+      final json = played().toJson();
+      for (final bad in [
+        null,
+        'боклук',
+        ['37'],
+        [99],
+        [-1],
+        [38], // ♥A е на Юг, а атакува Запад
+        [37, 26, 26],
+        [37, s + 5], // Север има купа
+        List.filled(60, 37),
+      ]) {
+        final game = Game.fromJson({...json, 'play': bad});
+        expect(game.play, isEmpty, reason: '$bad');
+        expect(game.score, played().score);
+      }
+      expect(Game.fromJson({...json, 'deal': null}).play, isEmpty);
+      expect(Game.fromJson({...json, 'declarer': 'north'}).play, isEmpty);
+    });
+
+    test('други карти го изтриват, същите – не', () {
+      expect(played().withDeal(Deal.tryParse(deal.toPbn())).play, cards);
+      expect(played().withDeal(Deal.tryParse(_pbn)).play, isEmpty);
+      expect(played().withDeal(null).play, isEmpty);
+      final changed = played().withPlay(const []);
+      expect(changed.play, isEmpty);
+      expect((changed.lead, changed.hcp), (37, 27));
+    });
+
+    test('PBN: колоните са постоянни от първия атакуващ', () {
+      final text = buildPbn([
+        Match(initialGames: [played()]),
+      ]);
+      expect(
+        text,
+        contains(
+          '[Play "W"]\r\nHK H2 H5 HA\r\nS3 S7 S2 SA\r\nS4 - - S8\r\n*\r\n',
+        ),
+      );
+      expect(parsePbn(text).results[0]![1]!.play, cards);
+    });
+
+    test('PBN: влиза само разиграване, което отговаря на резултата', () {
+      // Юг вече има 2 взятки, остават 11.
+      for (final (game, fits) in [
+        (played(tricks: 2), true),
+        (played(tricks: 1), false),
+        (played(tricks: 13), true),
+        (played(lead: null), true),
+        (played(lead: 36), false), // записана е друга атака
+        (played(play: const []), false),
+      ]) {
+        expect(playFitsResult(game), fits);
+      }
+      // ♥K, ♥2, ♥5, ♥J: взятката е за Запад.
+      expect(
+        playFitsResult(played(play: [37, 26, 29, 35], tricks: 13)),
+        isFalse,
+      );
+      final text = buildPbn([
+        Match(initialGames: [played(tricks: 1)]),
+      ]);
+      expect(text, contains('[Play "W"]\r\nHK - - -\r\n*\r\n'));
+    });
+
+    test('PBN: цялото раздаване се връща същото', () {
+      var state = Play(
+        deal: deal,
+        contract: Contract(level: 6, suit: Suit.noTrump),
+        declarer: Direction.south,
+      );
+      while (!state.isFinished) {
+        state = state.play(
+          List.generate(52, (i) => i).lastWhere(state.isLegal),
+        );
+      }
+      final match = Match(
+        initialGames: [
+          played(
+            play: state.cards,
+            lead: state.cards.first,
+            tricks: state.declarerTricks,
+          ),
+        ],
+      );
+      final back = parsePbn(buildPbn([match])).results[0]!;
+      expect(back[1]!.play, hasLength(52));
+      expect(back[1]!.toJson(), match.games.single.toJson());
+    });
+
+    test('копието на мача не се променя с него', () {
+      final match = Match(initialGames: [played()])..importedDeals[2] = deal;
+      final copy = match.copy();
+      match
+        ..clear()
+        ..importedDeals.clear();
+      expect(copy.games.single.play, cards);
+      expect(copy.importedDeals, {2: deal});
+    });
+  });
+
+  group('Резултати от PBN', () {
+    const cards = _pbn;
+    String record(
+      String tags, {
+      int board = 1,
+      String deal = 'N:- - - -',
+      String sections = '',
+    }) => '[Board "$board"]\n[Deal "$deal"]\n$tags\n$sections\n\n';
+    Game? only(String text) => parsePbn(text).results[0]?[1];
+    const made = '[Declarer "N"]\n[Contract "3NT"]\n[Result "9"]';
+
+    test('каре: експорт и импорт дават същия мач', () {
+      final match = Match(
+        initialGames: [
+          Game(
+            board: Board.auto(1),
+            contract: Contract(level: 2, suit: Suit.spade, doubled: true),
+            declarer: Direction.west,
+            tricksWon: 7,
+            hcp: 22, // различно от картите
+            deal: Deal.tryParse(cards),
+            lead: Deal.cardIndex(Suit.heart, 11),
+            bidding: const [
+              Bid.pass(),
+              Bid.pass(),
+              Bid.pass(),
+              Bid.bid(2, Suit.spade),
+              Bid.double(),
+              Bid.pass(),
+              Bid.pass(),
+              Bid.pass(),
+            ],
+          ),
+          // Без карти задължението идва само от HCP.
+          Game(
+            board: Board.auto(2),
+            contract: Contract(level: 3, suit: Suit.club, redoubled: true),
+            declarer: Direction.east,
+            tricksWon: 0,
+            hcp: 0,
+          ),
+          Game.passedOut(
+            board: Board.auto(4),
+            hcp: 24,
+            bidding: List.filled(4, const Bid.pass()),
+          ),
+        ],
+      );
+      final back = parsePbn(buildPbn([match]));
+      expect(back.results.keys, [0]);
+      expect(
+        back.results[0]!.values.map((g) => g.toJson()),
+        match.games.map((g) => g.toJson()),
+      );
+      expect(back.invalid, isEmpty); // липсващите карти не са грешка
+      expect(back.otherZone, isEmpty);
+      expect(back.ambiguous, isEmpty);
+    });
+
+    test('отборно: Open е маса 1, Closed е маса 2, без HCP', () {
+      Game game(int tricks) => Game(
+        board: Board.auto(5),
+        contract: Contract(level: 4, suit: Suit.heart),
+        declarer: Direction.south,
+        tricksWon: tricks,
+        deal: Deal.tryParse(cards),
+      );
+      final back = parsePbn(
+        buildPbn([
+          Match(initialGames: [game(10)]),
+          Match(initialGames: [game(9)]),
+        ]),
+      ).results;
+      expect(back.keys, unorderedEquals([1, 2]));
+      expect(back[1]![5]!.toJson(), game(10).toJson());
+      expect(back[2]![5]!.toJson(), game(9).toJson());
+    });
+
+    test('форми на взятките', () {
+      for (final (text, tricks) in [
+        ('9', 9),
+        ('^9', 9),
+        ('0', 0),
+        ('13', 13),
+        ('NS 8', 8),
+        ('EW 5', 8),
+        ('EW 5 NS 8', 8),
+        ('NS 8 EW 5', 8),
+        ('14', null),
+        ('', null),
+        ('?', null),
+      ]) {
+        final game = only(
+          record('[Declarer "N"]\n[Contract "3NT"]\n[Result "$text"]'),
+        );
+        expect(game?.tricksWon, tricks, reason: text);
+      }
+    });
+
+    test('борд без изигран договор няма резултат', () {
+      for (final tags in [
+        '',
+        '[Declarer ""]\n[Contract ""]\n[Result ""]',
+        '[Declarer "?"]\n[Contract "?"]\n[Result "?"]',
+        '[Declarer "N"]\n[Contract "8NT"]\n[Result "9"]',
+        '[Declarer "N"]\n[Contract "3NT"]',
+        '[Contract "3NT"]\n[Result "9"]',
+      ]) {
+        expect(parsePbn(record(tags)).results, isEmpty, reason: tags);
+      }
+      // „+“: играта ще продължи, взятките са само дотук.
+      expect(only(record(made, sections: '[Play "E"]\nH2 + - -')), isNull);
+    });
+
+    test('друга зона и няколко различни резултата се пропускат', () {
+      final zone = parsePbn(record('[Vulnerable "All"]\n$made', deal: cards));
+      expect(zone.results, isEmpty);
+      expect(zone.otherZone, {1});
+      expect(zone.deals.keys, [1]); // картите са верни
+      for (final (board, name) in [(1, 'Love'), (1, '-'), (4, 'Both')]) {
+        final r = parsePbn(record('[Vulnerable "$name"]\n$made', board: board));
+        expect(r.results[0]!.keys, [board], reason: name);
+      }
+
+      final same = parsePbn(record(made) + record(made));
+      expect(same.results[0]!.keys, [1]);
+      final other = parsePbn(
+        record(made) + record(made.replaceFirst('"9"', '"8"')) + record(made),
+      );
+      expect(other.results, isEmpty);
+      expect(other.ambiguous, {1});
+    });
+
+    test('резултат за други карти на същия борд не се взема', () {
+      final other = cards
+          .replaceFirst('N:QJ6', 'N:QJ7')
+          .replaceFirst(' 873.', ' 863.');
+      expect(Deal.tryParse(other), isNotNull);
+      final r = parsePbn(
+        record(made, deal: cards) +
+            record(made.replaceFirst('"9"', '"7"'), deal: other),
+      );
+      expect(r.repeated, {1});
+      expect(r.results[0]![1]!.tricksWon, 9);
+    });
+
+    test('анонси с бележки, AP и колона преди дилъра', () {
+      final game = only(
+        record(
+          made,
+          sections:
+              '[Auction "W"]\n- 1C! =1= Pass {силно [Board "7"]\n\n} '
+              '1H \$2 ; край\nPass 3NT AP\n[Note "1:силен"]\n'
+              '[Play "E"]\nH2 - - -\n*',
+        ),
+      )!;
+      expect(game.bidding.map((b) => b.display), [
+        '1♣', 'P', '1♥', 'P', '3NT', 'P', 'P', 'P', //
+      ]);
+      expect(game.lead, Deal.cardIndex(Suit.heart, 0));
+    });
+
+    test('невъзможни анонси се пропускат, резултатът остава', () {
+      for (final auction in [
+        '[Auction "N"]\n1C Pass 1H Pass\nPass Pass', // друг договор
+        '[Auction "E"]\n3NT AP', // не е дилърът
+        '[Auction "N"]\n4S Pass 3NT AP', // по-нисък анонс
+        '[Auction "N"]\n3NT AP Pass',
+        '[Auction "N"]\n3NT Pass +',
+        '[Auction "N"]\nабв',
+      ]) {
+        final game = only(record(made, sections: auction))!;
+        expect(game.bidding, isEmpty, reason: auction);
+        expect(game.tricksWon, 9);
+      }
+    });
+
+    test('грешно разиграване: остава само възможното', () {
+      Game read(String play) =>
+          only(record(made, deal: cards, sections: play))!;
+      // Атакува Изток (873.J97.AT764.Q4), после Юг, Запад, Север.
+      final good = read('[Play "E"]\nD6 D9 D3 D5\n*');
+      expect(good.play, hasLength(4));
+      // Колоните може да започват и от друг играч.
+      expect(read('[Play "N"]\nD5 D6 D9 D3\n*').play, good.play);
+      // Юг има каро и не може да чисти.
+      final revoke = read('[Play "E"]\nD6 S5 D3 D5\n*');
+      expect(revoke.play, isEmpty);
+      expect(revoke.lead, good.lead);
+      // Картата не е на Изток.
+      final wrong = read('[Play "E"]\nSA - - -\n*');
+      expect(wrong.play, isEmpty);
+      expect(wrong.lead, isNull);
+    });
+
+    test('стойности „#“ и „##“ важат за следващите записи', () {
+      final r = parsePbn(
+        '[Room "##Open"]\n${record(made)}'
+        '${record(made, board: 2)}'
+        '${record('$made\n[Room "Closed"]', board: 3)}'
+        '${record('$made\n[Room "#"]', board: 4)}',
+      );
+      expect(r.results[1]!.keys, [1, 2]);
+      expect(r.results[2]!.keys, [3, 4]);
+    });
+
+    test('голям чужд файл не спира приложението', () {
+      final watch = Stopwatch()..start();
+      for (final text in [
+        '{' * 2000000,
+        '"{;' * 600000,
+        '[Auction "N"]\n${'Pass ' * 400000}',
+        '[Board "1"]\n[Play "N"]\n${'S2 ' * 600000}',
+        '[${'A' * 2000000}',
+      ]) {
+        expect(parsePbn(text).results, isEmpty);
+      }
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
     });
   });
 

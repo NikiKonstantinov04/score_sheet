@@ -301,6 +301,187 @@ void main() {
     });
   }
 
+  group('Записано разиграване', () {
+    /// Екранът отваря [PlayScreen] отгоре, за да се вижда и излизането.
+    Future<List<List<int>>> open(
+      WidgetTester tester, {
+      String? lead,
+      List<int> saved = const [],
+      bool succeeds = true,
+    }) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stored = <List<int>>[];
+      await tester.pumpWidget(const MaterialApp(home: Text('Отдолу')));
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => PlayScreen(
+                deal: deal,
+                contract: slam,
+                declarer: Direction.south,
+                lead: lead == null ? null : card(lead),
+                saved: saved,
+                onSave: (cards) async {
+                  if (succeeds) stored.add(cards);
+                  return succeeds;
+                },
+              ),
+            ),
+          );
+      // В първия кадър новият екран още не се вижда.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+      return stored;
+    }
+
+    String? text(WidgetTester tester, String key) =>
+        tester.widget<Text>(find.byKey(ValueKey(key))).data;
+
+    Future<void> playCard(WidgetTester tester, String name) async {
+      final finder = find.byKey(ValueKey('play_${card(name)}'));
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await settle(tester);
+    }
+
+    bool canSave(WidgetTester tester) =>
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.save_outlined),
+            )
+            .onPressed !=
+        null;
+
+    testWidgets('започва от атаката, „Назад“ я връща', (tester) async {
+      await open(tester, lead: '♥K');
+      // Оценката на атаката идва след тази на текущия ход.
+      for (
+        var i = 0;
+        i < 100 && text(tester, 'last_card')!.contains('без оц');
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      expect(text(tester, 'last_card'), 'Запад ♥K: подарява 1 взятка');
+      expect(find.text('На ход: Север'), findsOneWidget);
+      expect(canSave(tester), isFalse); // само атаката вече е записана
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await settle(tester);
+      expect(find.text('На ход: Запад'), findsOneWidget);
+      // Без промени излизането не пита.
+      await tester.tap(find.text('Стоп'));
+      await tester.pumpAndSettle();
+      expect(find.text('Отдолу'), findsOneWidget);
+    });
+
+    testWidgets('атака от друга ръка не се играе', (tester) async {
+      await open(tester, lead: '♥A');
+      expect(find.text('На ход: Запад'), findsOneWidget);
+    });
+
+    testWidgets('запис, замяна и изтриване', (tester) async {
+      final stored = await open(tester, lead: '♥K');
+      await playCard(tester, '♥2');
+      await tester.tap(find.byTooltip('Запази разиграването'));
+      await settle(tester);
+      expect(stored, [
+        [card('♥K'), card('♥2')],
+      ]);
+      expect(canSave(tester), isFalse);
+
+      // Продължението не пита, другата линия – да.
+      await playCard(tester, '♥5');
+      await tester.tap(find.byTooltip('Запази разиграването'));
+      await settle(tester);
+      expect(stored.last, hasLength(3));
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await settle(tester);
+      await playCard(tester, '♥7');
+      await tester.tap(find.byTooltip('Запази разиграването'));
+      await settle(tester);
+      await tester.tap(find.text('Отказ'));
+      await settle(tester);
+      expect(stored, hasLength(2));
+      await tester.tap(find.byTooltip('Запази разиграването'));
+      await settle(tester);
+      await tester.tap(find.text('Замени'));
+      await settle(tester);
+      expect(stored.last, [card('♥K'), card('♥2'), card('♥7')]);
+
+      await tester.tap(find.byTooltip('Изтрий записаното разиграване'));
+      await settle(tester);
+      await tester.tap(find.text('Изтрий'));
+      await settle(tester);
+      expect(stored.last, isEmpty);
+      expect(find.byTooltip('Изтрий записаното разиграване'), findsNothing);
+      await tester.tap(find.text('Стоп'));
+      await tester.pumpAndSettle();
+      expect(find.text('Отдолу'), findsOneWidget);
+    });
+
+    for (final (button, succeeds, count, leaves) in [
+      ('Остани', true, 0, false),
+      ('Излез без запис', true, 0, true),
+      ('Запази', true, 1, true),
+      ('Запази', false, 0, false),
+    ]) {
+      testWidgets('изход с промени: $button, успех: $succeeds', (tester) async {
+        final stored = await open(tester, lead: '♥K', succeeds: succeeds);
+        await playCard(tester, '♥2');
+        await tester.tap(find.text('Стоп'));
+        await settle(tester);
+        expect(find.text('Незаписани промени'), findsOneWidget);
+        await tester.tap(find.text(button));
+        await settle(tester);
+        expect(stored, hasLength(count));
+        expect(find.text('Отдолу'), leaves ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('недовършеното продължава, завършеното е от атаката', (
+      tester,
+    ) async {
+      var state = play(slam, Direction.south);
+      while (!state.isFinished) {
+        state = state.play(
+          List.generate(52, (i) => i).firstWhere(state.isLegal),
+        );
+      }
+      await open(tester, saved: state.cards.sublist(0, 6));
+      expect(find.text('2 / 13'), findsOneWidget);
+      await open(tester, saved: state.cards);
+      expect(find.text('1 / 13'), findsOneWidget);
+      expect(find.text('Изиграни взятки'), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.byIcon(Icons.chevron_right));
+        await settle(tester);
+      }
+      expect(find.text('2 / 13'), findsOneWidget);
+    });
+
+    testWidgets('без борд няма запис', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlayScreen(
+            deal: deal,
+            contract: slam,
+            declarer: Direction.south,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(find.byIcon(Icons.save_outlined), findsNothing);
+    });
+  });
+
   testWidgets('Край на раздаването', (tester) async {
     tester.view.physicalSize = const Size(400, 900);
     tester.view.devicePixelRatio = 1;

@@ -17,6 +17,10 @@ class Match {
     }
   }
 
+  /// Копие, което не се променя заедно с този мач (за „Върни“).
+  Match copy() =>
+      Match(initialGames: _games)..importedDeals.addAll(importedDeals);
+
   /// Добавя игра към мача.
   /// Ако вече съществува игра за същия номер на борда, хвърля грешка
   /// (опция – може да разрешите замяна, но това е по-безопасно за бридж).
@@ -78,7 +82,8 @@ class Match {
     for (final game in _games) {
       // Ако декларантът е NS, резултатът е положителен за NS,
       // ако е EW – отрицателен.
-      final isNS = game.declarer == Direction.north || game.declarer == Direction.south;
+      final isNS =
+          game.declarer == Direction.north || game.declarer == Direction.south;
       total += isNS ? game.score : -game.score;
     }
     return total;
@@ -129,5 +134,3 @@ class Match {
     _games.sort((a, b) => a.board.number.compareTo(b.board.number));
   }
 }
-
-

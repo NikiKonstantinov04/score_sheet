@@ -1,3 +1,4 @@
+import 'dart:convert' show jsonEncode;
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
@@ -57,6 +58,8 @@ Future<String?> askMatchName(BuildContext context, String initialName) async {
   );
   return name == null || name.isEmpty ? null : name;
 }
+
+enum _ImportChoice { cards, results }
 
 class MatchScreen extends StatefulWidget {
   final MatchMode mode;
@@ -138,18 +141,74 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  /// Брой записани разигравания; намалява, ако някое вече не важи.
+  int get _playCount => _matches
+      .expand((match) => match.games)
+      .where((game) => game.play.isNotEmpty)
+      .length;
+
+  void _reportLostPlay(int countBefore) {
+    if (_playCount >= countBefore) return;
+    _showMessage(
+      'Записаното разиграване е изтрито, защото картите или договорът са други',
+    );
+  }
+
   void _showMessage(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// Внася картите от PBN файл, и за още неизиграните бордове.
+  /// Резултатите от файла, които са за този режим, по маса в [_matches].
+  /// В каре без HCP няма задължение, затова тези бордове се пропускат.
+  ({Map<int, Map<int, Game>> tables, Set<int> withoutHcp}) _usableResults(
+    PbnImport import,
+  ) {
+    if (widget.mode == MatchMode.teamMatch) {
+      return (
+        tables: {
+          for (final table in const [1, 2])
+            if (import.results[table] case final games?)
+              table - 1: games.map(_withKnownDeal),
+        },
+        withoutHcp: const {},
+      );
+    }
+    // Файл от отборен мач не е каре, дори част от него да е без маса.
+    if (import.results.keys.any((table) => table != 0)) {
+      return (tables: const {}, withoutHcp: const {});
+    }
+    final games = import.results[0] ?? const <int, Game>{};
+    final usable = {
+      for (final MapEntry(:key, :value) in games.entries)
+        if (value.hcp != null) key: value,
+    }.map(_withKnownDeal);
+    return (
+      tables: {if (usable.isNotEmpty) 0: usable},
+      withoutHcp: {...games.keys}..removeAll(usable.keys),
+    );
+  }
+
+  /// Без карти във файла остават известните досега.
+  MapEntry<int, Game> _withKnownDeal(int number, Game game) => MapEntry(
+    number,
+    game.deal == null ? game.withDeal(_knownDeal(number)) : game,
+  );
+
+  /// Внася картите от PBN файл, и за още неизиграните бордове, а по избор и
+  /// резултатите.
   Future<void> _importPbn() async {
     _hideUndo();
     final import = await pickPbnFile(_showMessage);
     if (import == null || !mounted) return;
 
-    if (!await _confirmImport(import) || !mounted) return;
+    final usable = _usableResults(import);
+    final choice = await _confirmImport(
+      import,
+      usable.tables,
+      usable.withoutHcp,
+    );
+    if (choice == null || !mounted) return;
     await _ensureSaved();
     if (!mounted) return;
     if (_savedMatchId == null) {
@@ -157,7 +216,21 @@ class _MatchScreenState extends State<MatchScreen> {
       return;
     }
 
+    final before = [for (final match in _matches) match.copy()];
+    var resultCount = 0;
     setState(() {
+      if (choice == _ImportChoice.results) {
+        for (final MapEntry(key: table, value: games)
+            in usable.tables.entries) {
+          for (final MapEntry(key: number, value: game) in games.entries) {
+            _matches[table]
+              ..removeGameByBoardNumber(number)
+              ..addGame(game);
+          }
+          _matches[table].sortGames();
+          resultCount += games.length;
+        }
+      }
       for (final MapEntry(key: number, value: deal) in import.deals.entries) {
         for (final match in _matches) {
           match.importedDeals[number] = deal;
@@ -171,7 +244,31 @@ class _MatchScreenState extends State<MatchScreen> {
       _showMessage('Грешка при запис: $e');
       return;
     }
-    _showMessage('Внесени раздавания: ${import.deals.length}');
+    _showUndo(
+      [
+        if (resultCount > 0) 'Внесени резултати: $resultCount',
+        if (import.deals.isNotEmpty)
+          'Внесени раздавания: ${import.deals.length}',
+      ].join('\n'),
+      () => _restore(before),
+    );
+  }
+
+  /// Връща всички маси към [before] и записва мача.
+  Future<void> _restore(List<Match> before) async {
+    setState(() {
+      if (widget.mode == MatchMode.singleTable) {
+        _singleMatch = before.single;
+      } else {
+        _table1Match = before.first;
+        _table2Match = before.last;
+      }
+    });
+    try {
+      await _autoSave();
+    } catch (e) {
+      _showMessage('Грешка при запис: $e');
+    }
   }
 
   /// Записва изиграните бордове в PBN файл. Картите на неизиграните остават
@@ -191,9 +288,34 @@ class _MatchScreenState extends State<MatchScreen> {
     if (saved) _showMessage('Резултати в PBN файла: $count');
   }
 
-  /// Показва какво има във файла и какво ще се промени.
-  Future<bool> _confirmImport(PbnImport import) async {
+  /// Показва какво има във файла и какво ще се промени. [results] са
+  /// резултатите, които могат да се внесат, по маса в [_matches].
+  Future<_ImportChoice?> _confirmImport(
+    PbnImport import,
+    Map<int, Map<int, Game>> results,
+    Set<int> withoutHcp,
+  ) async {
     final deals = import.deals;
+    final team = widget.mode == MatchMode.teamMatch;
+    String onTable(int table) => team ? ' на маса ${table + 1}' : '';
+    // Записаните бордове, които резултатите от файла ще сменят.
+    final overwritten = {
+      for (final MapEntry(key: table, value: games) in results.entries)
+        table: [
+          for (final MapEntry(key: number, value: game) in games.entries)
+            if (_matches[table].getGameByBoardNumber(number) case final old?
+                when jsonEncode(old.toJson()) != jsonEncode(game.toJson()))
+              number,
+        ],
+    };
+    final lostPlays = {
+      for (final match in _matches)
+        for (final game in match.games)
+          if (game.play.isNotEmpty &&
+              deals[game.board.number] != null &&
+              deals[game.board.number] != game.deal)
+            game.board.number,
+    };
     final replaced = deals.keys.where((n) {
       final known = _knownDeal(n);
       return known != null && known != deals[n];
@@ -206,20 +328,49 @@ class _MatchScreenState extends State<MatchScreen> {
         })
         .map((g) => g.board.number);
 
-    final confirmed = await showDialog<bool>(
+    return showDialog<_ImportChoice>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Импорт на раздавания'),
+        title: Text(results.isEmpty ? 'Импорт на раздавания' : 'Импорт от PBN'),
         content: SingleChildScrollView(
           child: Text(
             [
-              'Раздавания във файла: ${deals.length} '
-                  '(бордове ${boardListText(deals.keys)}).',
+              if (deals.isNotEmpty)
+                'Раздавания във файла: ${deals.length} '
+                    '(бордове ${boardListText(deals.keys)}).',
+              for (final MapEntry(key: table, value: games) in results.entries)
+                'Резултати${onTable(table)}: ${games.length} '
+                    '(бордове ${boardListText(games.keys)}).',
+              for (final MapEntry(key: table, value: boards)
+                  in overwritten.entries)
+                if (boards.isNotEmpty)
+                  '„С резултатите“ ще замени записаните${onTable(table)} '
+                      'бордове ${boardListText(boards)}.',
+              if (results.isEmpty && import.results.isNotEmpty)
+                if (withoutHcp.isEmpty)
+                  team
+                      ? 'Резултатите във файла не са от отборен мач и няма да '
+                            'се внесат.'
+                      : 'Резултатите във файла са от отборен мач и няма да се '
+                            'внесат в каре.',
+              if (withoutHcp.isNotEmpty)
+                'Без резултат, защото липсва HCP: ${boardListText(withoutHcp)}.',
+              if (import.otherZone.isNotEmpty)
+                'Без резултат, защото зоната във файла е друга: '
+                    '${boardListText(import.otherZone)}.',
+              if (import.ambiguous.isNotEmpty)
+                'Без резултат, защото във файла има няколко различни: '
+                    '${boardListText(import.ambiguous)}.',
               if (replaced.isNotEmpty)
                 'Ще се заменят различни карти в бордове ${boardListText(replaced)}.',
+              if (lostPlays.isNotEmpty)
+                'Ще се изтрие записаното разиграване на бордове '
+                    '${boardListText(lostPlays)}.',
               if (otherHcp.isNotEmpty)
                 'Записаното HCP не съвпада с картите в бордове '
-                    '${boardListText(otherHcp)}. То няма да се промени.',
+                    '${boardListText(otherHcp)}. '
+                    '${results.isEmpty ? 'То' : 'Със „Само картите“ то'} '
+                    'няма да се промени.',
               if (import.invalid.isNotEmpty)
                 'Пропуснати с непълни карти или грешен номер: ${boardListText(import.invalid)}.',
               if (import.repeated.isNotEmpty)
@@ -230,17 +381,28 @@ class _MatchScreenState extends State<MatchScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: const Text('Отказ'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Импортирай'),
-          ),
+          if (results.isEmpty && deals.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, _ImportChoice.cards),
+              child: const Text('Импортирай'),
+            ),
+          if (results.isNotEmpty) ...[
+            if (deals.isNotEmpty)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, _ImportChoice.cards),
+                child: const Text('Само картите'),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, _ImportChoice.results),
+              child: const Text('С резултатите'),
+            ),
+          ],
         ],
       ),
     );
-    return confirmed ?? false;
   }
 
   String _getDeclarerLetter(Direction declarer) {
@@ -322,7 +484,9 @@ class _MatchScreenState extends State<MatchScreen> {
     if (newGame == null) return;
 
     // Не е в _insertGames: „Върни“ не бива да пипа картите на другата маса.
+    final playCount = _playCount;
     _shareDeal(newGame.board.number, newGame.deal);
+    _reportLostPlay(playCount);
     final saved = await _insertGames(currentMatch, [newGame]);
     if (saved && next && mounted) await _addGame(newGame.board.number + 1);
   }
@@ -429,7 +593,57 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  /// Отваря разиграването на записан борд. Играта се взема от мача сега, а не
+  /// от екрана отдолу, защото може вече да има ново записано разиграване.
+  void _openPlay(Match match, int boardNumber) {
+    final game = match.getGameByBoardNumber(boardNumber);
+    final deal = _knownDeal(boardNumber);
+    if (game == null || game.isPassedOut || deal == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => PlayScreen(
+          deal: deal,
+          contract: game.contract!,
+          declarer: game.declarer!,
+          lead: game.lead,
+          saved: game.play,
+          onSave: (cards) => _savePlay(match, boardNumber, deal, cards),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _savePlay(
+    Match match,
+    int boardNumber,
+    Deal deal,
+    List<int> cards,
+  ) async {
+    final old = match.getGameByBoardNumber(boardNumber)!;
+    final game = old.withDeal(deal).withPlay(cards);
+    match.replaceGame(boardNumber, game);
+    try {
+      await _autoSave();
+    } catch (e) {
+      match.replaceGame(boardNumber, old);
+      _showMessage('Грешка при запис: $e');
+      return false;
+    }
+    if (mounted) setState(() {});
+    _showMessage(
+      cards.isEmpty
+          ? 'Записаното разиграване е изтрито'
+          : playFitsResult(game)
+          ? 'Разиграването е запазено'
+          : 'Разиграването е запазено, но не отговаря на записаната атака или '
+                'взятки и няма да влезе в PBN файла',
+    );
+    return true;
+  }
+
   void _showResults() {
+    // Резултатите показват сегашните маси; „Върни“ би ги сменило отдолу.
+    _hideUndo();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => ResultsScreen(
@@ -437,13 +651,15 @@ class _MatchScreenState extends State<MatchScreen> {
           singleMatch: _singleMatch,
           table1: _table1Match,
           table2: _table2Match,
+          onPlay: _openPlay,
         ),
       ),
     );
   }
 
   /// Картите и double dummy анализът на изигран борд.
-  void _showHand(Game game, Deal deal) {
+  void _showHand(Match match, Game game, Deal deal) {
+    _hideUndo();
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -465,15 +681,7 @@ class _MatchScreenState extends State<MatchScreen> {
           if (!game.isPassedOut)
             TextButton(
               // Прозорецът остава отдолу и се вижда пак след „Стоп“.
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (context) => PlayScreen(
-                    deal: deal,
-                    contract: game.contract!,
-                    declarer: game.declarer!,
-                  ),
-                ),
-              ),
+              onPressed: () => _openPlay(match, game.board.number),
               child: const Text('Разиграй'),
             ),
           TextButton(
@@ -510,8 +718,10 @@ class _MatchScreenState extends State<MatchScreen> {
     if (editedGame == null) return;
 
     try {
+      final playCount = _playCount;
       currentMatch.replaceGame(game.board.number, editedGame);
       _shareDeal(editedGame.board.number, editedGame.deal);
+      _reportLostPlay(playCount);
       currentMatch.sortGames();
       setState(() {});
       await _autoSave();
@@ -523,8 +733,10 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  String get _exchangeTitle =>
+      widget.mode == MatchMode.singleTable ? 'Обмен на мача' : 'Обмен на маса';
+
   Future<void> _showQrOptions() async {
-    if (widget.mode != MatchMode.teamMatch) return;
     _hideUndo();
 
     final bool canScan = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
@@ -532,7 +744,7 @@ class _MatchScreenState extends State<MatchScreen> {
     final action = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Обмен на маса'),
+        title: Text(_exchangeTitle),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, 'send'),
@@ -581,36 +793,39 @@ class _MatchScreenState extends State<MatchScreen> {
   }
 
   Future<void> _sendQrData() async {
-    final table = await showDialog<int>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Изберете маса за изпращане'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: const Text('Маса 1'),
-              onTap: () => Navigator.pop(context, 1),
+    // Каре има една маса, с номер 0 в кода.
+    final table = widget.mode == MatchMode.singleTable
+        ? 0
+        : await showDialog<int>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Изберете маса за изпращане'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    title: const Text('Маса 1'),
+                    onTap: () => Navigator.pop(context, 1),
+                  ),
+                  ListTile(
+                    title: const Text('Маса 2'),
+                    onTap: () => Navigator.pop(context, 2),
+                  ),
+                ],
+              ),
             ),
-            ListTile(
-              title: const Text('Маса 2'),
-              onTap: () => Navigator.pop(context, 2),
-            ),
-          ],
-        ),
-      ),
-    );
+          );
 
     if (table == null) return;
 
-    final match = table == 1 ? _table1Match : _table2Match;
-    if (match == null || match.games.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Няма данни за маса $table')));
-      }
+    final match = _tableMatch(table);
+    if (match.games.isEmpty) {
+      _showMessage(
+        table == 0 ? 'Все още няма игри' : 'Няма данни за маса $table',
+      );
       return;
     }
+    final name = table == 0 ? 'мача' : 'маса $table';
 
     final payload = QrPayload(tableNumber: table, match: match);
     final qrData = payload.encode();
@@ -620,7 +835,7 @@ class _MatchScreenState extends State<MatchScreen> {
     final copy = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('QR код за маса $table'),
+        title: Text('QR код за $name'),
         content: Container(
           color: Colors.white,
           padding: const EdgeInsets.all(8),
@@ -632,7 +847,7 @@ class _MatchScreenState extends State<MatchScreen> {
               version: QrVersions.auto,
               errorStateBuilder: (context, error) => const Center(
                 child: Text(
-                  'Масата е твърде голяма за един QR код',
+                  'Бордовете са твърде много за един QR код',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -662,7 +877,7 @@ class _MatchScreenState extends State<MatchScreen> {
     );
     if (copy != true) return;
     await Clipboard.setData(ClipboardData(text: qrData));
-    _showMessage('Кодът за маса $table е копиран');
+    _showMessage('Кодът за $name е копиран');
   }
 
   Future<void> _pasteCode() async {
@@ -671,7 +886,12 @@ class _MatchScreenState extends State<MatchScreen> {
     // В кода няма интервали; програмите за съобщения може да го пренесат на
     // няколко реда.
     final code = (data?.text ?? '').replaceAll(RegExp(r'\s+'), '');
-    await importQr(code, invalidMessage: 'Копираният текст не е код на маса');
+    await importQr(
+      code,
+      invalidMessage: widget.mode == MatchMode.singleTable
+          ? 'Копираният текст не е код на мач'
+          : 'Копираният текст не е код на маса',
+    );
   }
 
   Future<void> _scanQrData() async {
@@ -683,8 +903,16 @@ class _MatchScreenState extends State<MatchScreen> {
     await importQr(scannedData);
   }
 
-  /// Внася маса от сканиран или копиран код. Кодът може да е от всеки, затова първо се
-  /// показва какво има в него, а замяната може да се върне.
+  /// Масата с номера от кода: 1 или 2, а 0 е каре.
+  Match _tableMatch(int table) => switch (table) {
+    0 => _singleMatch!,
+    1 => _table1Match!,
+    _ => _table2Match!,
+  };
+
+  /// Внася маса или каре от сканиран или копиран код. Кодът може да е от
+  /// всеки, затова първо се показва какво има в него, а замяната може да се
+  /// върне.
   @visibleForTesting
   Future<void> importQr(
     String scannedData, {
@@ -695,6 +923,15 @@ class _MatchScreenState extends State<MatchScreen> {
       _showMessage(invalidMessage);
       return;
     }
+    final isKare = widget.mode == MatchMode.singleTable;
+    if (payload.isKare != isKare) {
+      _showMessage(
+        isKare
+            ? 'Кодът е от отборен мач и не може да се внесе в каре'
+            : 'Кодът е от каре и не може да се внесе в отборен мач',
+      );
+      return;
+    }
 
     payload.match.sortGames();
     final boards = payload.match.games.map((g) => g.board.number);
@@ -702,33 +939,35 @@ class _MatchScreenState extends State<MatchScreen> {
         ? 'борд ${boards.first}'
         : '${boards.length} борда, от ${boards.first} до ${boards.last}';
 
-    final targetTable = await showDialog<int>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('В коя маса да се импортират данните?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('В кода: маса ${payload.tableNumber}, $contents.'),
-            const SizedBox(height: 8),
-            ListTile(
-              title: const Text('Маса 1'),
-              onTap: () => Navigator.pop(context, 1),
+    final targetTable = isKare
+        ? await _confirmKareImport(contents)
+        : await showDialog<int>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('В коя маса да се импортират данните?'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('В кода: маса ${payload.tableNumber}, $contents.'),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    title: const Text('Маса 1'),
+                    onTap: () => Navigator.pop(context, 1),
+                  ),
+                  ListTile(
+                    title: const Text('Маса 2'),
+                    onTap: () => Navigator.pop(context, 2),
+                  ),
+                ],
+              ),
             ),
-            ListTile(
-              title: const Text('Маса 2'),
-              onTap: () => Navigator.pop(context, 2),
-            ),
-          ],
-        ),
-      ),
-    );
+          );
 
     if (targetTable == null || !mounted) return;
 
-    final targetMatch = targetTable == 1 ? _table1Match : _table2Match;
-    if (targetMatch != null && targetMatch.games.isNotEmpty) {
+    final targetMatch = _tableMatch(targetTable);
+    if (!isKare && targetMatch.games.isNotEmpty) {
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -763,13 +1002,44 @@ class _MatchScreenState extends State<MatchScreen> {
 
     // Картите не са в кода; тези на старата маса важат и за новите резултати.
     payload.match.importedDeals.addAll({
-      ...targetMatch!.importedDeals,
+      ...targetMatch.importedDeals,
       for (final game in targetMatch.games) game.board.number: ?game.deal,
     });
     if (!await _replaceTable(targetTable, payload.match)) return;
     _showUndo(
-      'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable',
+      isKare
+          ? 'Мачът е импортиран'
+          : 'Данните от маса ${payload.tableNumber} са импортирани в маса $targetTable',
       () => _replaceTable(targetTable, targetMatch),
+    );
+  }
+
+  /// Показва какво има в кода от каре и пита за замяната. Връща 0 (номерът на
+  /// масата в каре) или null при отказ.
+  Future<int?> _confirmKareImport(String contents) {
+    final count = _singleMatch!.gameCount;
+    return showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Импорт на мача'),
+        content: Text(
+          [
+            'В кода: каре, $contents.',
+            if (count > 0)
+              'Всички записани бордове тук ($count) ще се заменят.',
+          ].join('\n\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Отказ'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 0),
+            child: Text(count > 0 ? 'Презапиши' : 'Импортирай'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -777,10 +1047,13 @@ class _MatchScreenState extends State<MatchScreen> {
   /// false.
   Future<bool> _replaceTable(int table, Match match) async {
     setState(() {
-      if (table == 1) {
-        _table1Match = match;
-      } else {
-        _table2Match = match;
+      switch (table) {
+        case 0:
+          _singleMatch = match;
+        case 1:
+          _table1Match = match;
+        default:
+          _table2Match = match;
       }
     });
     try {
@@ -914,7 +1187,7 @@ class _MatchScreenState extends State<MatchScreen> {
                   children: [
                     Icon(Icons.file_open_outlined),
                     SizedBox(width: 8),
-                    Flexible(child: Text('Импорт на карти (PBN)')),
+                    Flexible(child: Text('Импорт от PBN')),
                   ],
                 ),
               ),
@@ -945,12 +1218,11 @@ class _MatchScreenState extends State<MatchScreen> {
               ),
             ],
           ),
-          if (widget.mode == MatchMode.teamMatch)
-            IconButton(
-              icon: const Icon(Icons.qr_code_2),
-              onPressed: _showQrOptions,
-              tooltip: 'Обмен на маса',
-            ),
+          IconButton(
+            icon: const Icon(Icons.qr_code_2),
+            onPressed: _showQrOptions,
+            tooltip: _exchangeTitle,
+          ),
         ],
       ),
       body: PopScope(
@@ -1217,7 +1489,7 @@ class _MatchScreenState extends State<MatchScreen> {
                     ),
                     if (deal != null)
                       OutlinedButton.icon(
-                        onPressed: () => _showHand(game, deal),
+                        onPressed: () => _showHand(currentMatch, game, deal),
                         icon: const Icon(Icons.style_outlined, size: 18),
                         label: const Text('Hand'),
                       ),

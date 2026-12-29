@@ -13,6 +13,7 @@ import 'package:score_sheet/screens/play_screen.dart';
 import 'package:score_sheet/screens/results_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/services/double_dummy.dart';
+import 'package:score_sheet/services/pbn.dart';
 import 'package:score_sheet/services/storage_service.dart';
 import 'package:score_sheet/services/theme_service.dart';
 import 'package:score_sheet/widgets/contract_text.dart';
@@ -651,7 +652,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(PopupMenuButton<String>));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Импорт на карти (PBN)'));
+      await tester.tap(find.text('Импорт от PBN'));
       await tester.pumpAndSettle();
     }
 
@@ -686,7 +687,7 @@ void main() {
       expect(saved.dealFor(2), deal3);
 
       // Новият борд 2 не издава картите и HCP преди записа.
-      await tester.pump(const Duration(seconds: 5)); // съобщението се скрива
+      await tester.pump(const Duration(seconds: 7)); // „Върни“ се скрива
       await tester.pumpAndSettle();
       await tester.tap(find.text('ДОБАВИ БОРД'));
       await tester.pump();
@@ -842,6 +843,208 @@ void main() {
       expect(table2.getGameByBoardNumber(3)!.deal, isNull);
     });
 
+    Future<Match> savedMatch(String table) async {
+      final data = await StorageService.loadMatchData('1');
+      return Match.fromJson(data![table] as Map<String, dynamic>);
+    }
+
+    /// Разиграване от борда (2♠ от Запад): Север атакува, после Изток.
+    final started = [
+      deal1.owners.indexOf(Direction.north),
+      deal1.owners.indexOf(Direction.east),
+    ];
+
+    testWidgets('каре: резултати и „Върни“', (tester) async {
+      final match = Match(
+        initialGames: [
+          game(1, deal: deal3, hcp: 22),
+          game(6, deal: deal3, hcp: 9),
+        ],
+      );
+      final text = buildPbn([
+        Match(
+          initialGames: [
+            game(1, deal: deal1, hcp: 19),
+            Game.passedOut(board: Board.auto(2), hcp: 24),
+            game(3), // без HCP няма задължение
+            game(6, hcp: 11), // без карти във файла
+          ],
+        ),
+      ]);
+      await import(tester, kare(match), text);
+      expect(find.textContaining('Резултати: 3 (бордове 1, 2, 6)'), findsOne);
+      expect(
+        find.textContaining('ще замени записаните бордове 1, 6'),
+        findsOne,
+      );
+      expect(find.textContaining('липсва HCP: 3.'), findsOne);
+      await tester.tap(find.text('С резултатите'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Внесени резултати: 3'), findsOneWidget);
+
+      var saved = await savedMatch('singleMatch');
+      expect(saved.games.map((g) => (g.board.number, g.hcp)), [
+        (1, 19),
+        (2, 24),
+        (6, 11),
+      ]);
+      expect(saved.getGameByBoardNumber(1)!.deal, deal1);
+      expect(saved.getGameByBoardNumber(6)!.deal, deal3); // остават старите
+
+      await tester.tap(find.text('Върни'));
+      await tester.pumpAndSettle();
+      saved = await savedMatch('singleMatch');
+      expect(saved.games.map((g) => (g.board.number, g.hcp)), [
+        (1, 22),
+        (6, 9),
+      ]);
+      expect(saved.getGameByBoardNumber(1)!.deal, deal3);
+      expect(saved.importedDeals, isEmpty);
+    });
+
+    testWidgets('„Само картите“ не внася резултатите', (tester) async {
+      final match = Match();
+      await import(
+        tester,
+        kare(match),
+        buildPbn([
+          Match(initialGames: [game(1, deal: deal1, hcp: 19)]),
+        ]),
+      );
+      await tester.tap(find.text('Само картите'));
+      await tester.pumpAndSettle();
+      expect(match.games, isEmpty);
+      expect(match.dealFor(1), deal1);
+    });
+
+    testWidgets('отборно: резултатите влизат в своята маса', (tester) async {
+      final table1 = Match(initialGames: [game(1)]);
+      final table2 = Match();
+      final text = buildPbn([
+        Match(initialGames: [game(1, deal: deal1)]),
+        Match(
+          initialGames: [
+            game(1, deal: deal1),
+            game(3),
+          ],
+        ),
+      ]);
+      await import(
+        tester,
+        MatchScreen(
+          mode: MatchMode.teamMatch,
+          existingTable1: table1,
+          existingTable2: table2,
+          savedMatchId: '1',
+          savedMatchName: 'Отборен',
+        ),
+        text,
+      );
+      expect(find.textContaining('на маса 2: 2 (бордове 1, 3)'), findsOne);
+      await tester.tap(find.text('С резултатите'));
+      await tester.pumpAndSettle();
+      expect(table1.games.map((g) => g.board.number), [1]);
+      expect(table2.games.map((g) => g.board.number), [1, 3]);
+      expect(table2.getGameByBoardNumber(1)!.deal, deal1);
+
+      await tester.tap(find.text('Върни'));
+      await tester.pumpAndSettle();
+      expect((await savedMatch('table2')).games, isEmpty);
+
+      // Същият файл в каре дава само картите.
+      final single = Match();
+      await tester.pumpWidget(const SizedBox());
+      await import(tester, kare(single), text);
+      expect(find.textContaining('са от отборен мач'), findsOneWidget);
+      expect(find.text('С резултатите'), findsNothing);
+      await tester.tap(find.text('Импортирай'));
+      await tester.pumpAndSettle();
+      expect((single.gameCount, single.dealFor(1)), (0, deal1));
+    });
+
+    testWidgets('разиграването се пази с борда', (tester) async {
+      setSize(tester, const Size(400, 860));
+      final match = Match(initialGames: [game(1, deal: deal1, hcp: 19)]);
+      await tester.pumpWidget(MaterialApp(home: kare(match)));
+      await tester.pumpAndSettle();
+
+      Future<PlayScreen> openPlay() async {
+        await tester.tap(find.text('Разиграй'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        return tester.widget<PlayScreen>(find.byType(PlayScreen));
+      }
+
+      await tester.tap(find.text('Hand'));
+      await tester.pump();
+      await waitForAnalysis(tester);
+      final play = await openPlay();
+      expect(play.saved, isEmpty);
+      expect(await play.onSave!(started), isTrue);
+      await tester.pump();
+      expect((await savedMatch('singleMatch')).games.single.play, started);
+      await tester.tap(find.text('Стоп'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      // „Hand“ отдолу е отворен преди записа, но взема новото.
+      expect((await openPlay()).saved, started);
+      await tester.tap(find.text('Стоп'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Затвори'));
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      Future<void> edit(String option) async {
+        await tester.tap(find.byType(ListTile));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await waitForAnalysis(tester);
+        final chip = find.widgetWithText(ChoiceChip, option);
+        await tester.ensureVisible(chip);
+        await tester.pump();
+        await tester.tap(chip);
+        await tester.pump();
+        await tester.tap(find.text('ЗАПАЗИ РЕЗУЛТАТА'));
+        await tester.pumpAndSettle();
+      }
+
+      // Нивото не го променя, козът – да.
+      await edit('3');
+      expect(match.games.single.contract!.level, 3);
+      expect(match.games.single.play, started);
+      await edit('NT');
+      expect(match.games.single.contract!.suit, Suit.noTrump);
+      expect(match.games.single.play, isEmpty);
+      expect(
+        find.textContaining('Записаното разиграване е изтрито'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('други карти изтриват разиграването след предупреждение', (
+      tester,
+    ) async {
+      final match = Match(
+        initialGames: [game(1, deal: deal1, hcp: 19).withPlay(started)],
+      );
+      await import(
+        tester,
+        kare(match),
+        '[Board "1"]\n[Deal "${deal3.toPbn()}"]\n',
+      );
+      expect(
+        find.textContaining('изтрие записаното разиграване на бордове 1.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Импортирай'));
+      await tester.pumpAndSettle();
+      expect((await savedMatch('singleMatch')).games.single.play, isEmpty);
+      await tester.tap(find.text('Върни'));
+      await tester.pumpAndSettle();
+      expect((await savedMatch('singleMatch')).games.single.play, started);
+    });
+
     testWidgets('отказ и чужд файл не променят мача', (tester) async {
       final match = Match(initialGames: [game(1)]);
       await import(tester, kare(match), file);
@@ -917,6 +1120,39 @@ void main() {
       expect(analysis.games.map((g) => g.table), [1, 2]);
       expect(find.text('+4'), findsOneWidget);
       expect(find.text('-4'), findsOneWidget);
+    });
+
+    testWidgets('„Разиграй“ за всяка маса с договор', (tester) async {
+      final table1 = Match(
+        initialGames: [
+          game(1, deal: deal1),
+          Game.passedOut(board: Board.auto(3), deal: deal3),
+        ],
+      );
+      final table2 = Match(initialGames: [game(1), game(3)]);
+      final opened = <(Match, int)>[];
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.teamMatch,
+          table1: table1,
+          table2: table2,
+          onPlay: (match, board) => opened.add((match, board)),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pump();
+        await tester.tap(finder);
+        await tester.pump();
+      }
+
+      await tap(find.text('Разиграй (маса 1)'));
+      await tap(find.text('Разиграй (маса 2)'));
+      await tap(find.byKey(const ValueKey('board_3')));
+      expect(find.text('Разиграй (маса 1)'), findsNothing); // четири паса
+      await tap(find.text('Разиграй (маса 2)'));
+      expect(opened, [(table1, 1), (table2, 1), (table2, 3)]);
     });
 
     testWidgets('диаграма: номера, Предишен, Следващ и ред от таблицата', (

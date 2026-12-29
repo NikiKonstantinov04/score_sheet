@@ -297,6 +297,17 @@ class _GameInputScreenState extends State<GameInputScreen> {
     return game;
   }
 
+  /// Записаното разиграване важи само за същите карти, декларант и коз.
+  List<int> get _keptPlay {
+    final old = widget.existingGame;
+    return old != null &&
+            old.deal == _deal &&
+            old.declarer == _declarer &&
+            old.contract?.suit == _suit
+        ? old.play
+        : const [];
+  }
+
   /// Играта според въведеното дотук; null, ако още няма договор.
   Game? get _currentGame {
     final hcp = widget.showHcpField ? _hcp : null;
@@ -323,6 +334,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
       hcp: hcp,
       deal: _deal,
       lead: _lead,
+      play: _keptPlay,
     );
   }
 

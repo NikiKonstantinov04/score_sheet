@@ -46,6 +46,10 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
   Future<void> _importPbn() async {
     final import = await pickPbnFile(_showMessage);
     if (import == null || !mounted) return;
+    if (import.deals.isEmpty) {
+      _showMessage('Във файла има само резултати, без карти');
+      return;
+    }
     setState(() {
       final numbers = import.deals.keys.toList()..sort();
       _fileDeals = {for (final n in numbers) n: import.deals[n]!};

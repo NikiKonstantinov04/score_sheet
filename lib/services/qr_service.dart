@@ -2,18 +2,21 @@ import 'dart:convert';
 
 import '../models/models.dart';
 
-/// Маса, която се предава чрез QR код.
+/// Маса или каре, които се предават чрез QR код.
 ///
 /// Кодът е къс текст, за да се сканира лесно и при много бордове:
-/// `BS2;1;1:3NS9;2:4HXE10H24;3:P` – версия, маса и бордовете. Всеки борд е
+/// `BS2;1;1:3NS9;2:4HXE10H24;3:P` – версия, маса и бордовете. Маса 0 е каре;
+/// версиите без обмен в каре не я приемат. Всеки борд е
 /// номер, ниво, боя (C D H S N), контра (X, XX), декларант, взятки, H + HCP и
 /// L + атаката (`LHT` е ♥10); P е борд с четири паса. Анонсите и картите не се
 /// пренасят. Версиите без атака не четат код, в който има поне една.
 class QrPayload {
-  final int tableNumber; // 1 или 2
+  final int tableNumber; // 1 или 2, а 0 е каре
   final Match match;
 
   QrPayload({required this.tableNumber, required this.match});
+
+  bool get isKare => tableNumber == 0;
 
   static const _version = 'BS2';
   static const _suits = 'CDHSN'; // по реда на Suit
@@ -63,7 +66,8 @@ class QrPayload {
   }
 
   bool get _isValid =>
-      (tableNumber == 1 || tableNumber == 2) &&
+      tableNumber >= 0 &&
+      tableNumber <= 2 &&
       match.games.isNotEmpty &&
       match.games.every((game) {
         final hcp = game.hcp ?? 0;

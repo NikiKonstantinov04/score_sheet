@@ -16,12 +16,16 @@ class ResultsScreen extends StatelessWidget {
   final Match? table1;
   final Match? table2;
 
+  /// Отваря разиграването на борд от дадената маса.
+  final void Function(Match match, int boardNumber)? onPlay;
+
   const ResultsScreen({
     super.key,
     required this.mode,
     this.singleMatch,
     this.table1,
     this.table2,
+    this.onPlay,
   });
 
   @override
@@ -639,7 +643,19 @@ class ResultsScreen extends StatelessWidget {
       final byBoard = a.game.board.number.compareTo(b.game.board.number);
       return byBoard != 0 ? byBoard : (a.table ?? 0).compareTo(b.table ?? 0);
     });
-    return [const SizedBox(height: 24), MatchAnalysis(games: games)];
+    final onPlay = this.onPlay;
+    return [
+      const SizedBox(height: 24),
+      MatchAnalysis(
+        games: games,
+        onPlay: onPlay == null
+            ? null
+            : (g) => onPlay(
+                matches[g.table == null ? 0 : g.table! - 1],
+                g.game.board.number,
+              ),
+      ),
+    ];
   }
 
   Widget _buildTotalCard(

@@ -3,6 +3,7 @@ import 'board.dart';
 import 'contract.dart';
 import 'bid.dart';
 import 'deal.dart';
+import 'play.dart';
 
 /// Игра (раздаване) – съдържа борд, договор, декларант и брой взети взятки.
 class Game {
@@ -15,6 +16,10 @@ class Game {
   final Deal? deal; // картите, ако са въведени за double dummy анализ
   final int? lead; // атаката като Deal.cardIndex, ако е въведена
 
+  /// Записаното разиграване: картите като Deal.cardIndex по реда на игра.
+  /// Важи за [deal], декларанта и коза; празно, ако няма такова.
+  final List<int> play;
+
   Game({
     required this.board,
     required Contract this.contract,
@@ -24,6 +29,7 @@ class Game {
     this.bidding = const [],
     this.deal,
     this.lead,
+    this.play = const [],
   }) {
     if (tricksWon < 0 || tricksWon > 13) {
       throw ArgumentError('Броят взети взятки трябва да е между 0 и 13.');
@@ -39,10 +45,17 @@ class Game {
   }) : contract = null,
        declarer = null,
        lead = null,
+       play = const [],
        tricksWon = 0;
 
-  /// Същата игра с други карти.
-  Game withDeal(Deal? deal) => isPassedOut
+  /// Същата игра с други карти; разиграването важи само за старите.
+  Game withDeal(Deal? deal) =>
+      _copy(deal: deal, play: deal == this.deal ? play : const []);
+
+  /// Същата игра с друго записано разиграване.
+  Game withPlay(List<int> play) => _copy(deal: deal, play: play);
+
+  Game _copy({required Deal? deal, required List<int> play}) => isPassedOut
       ? Game.passedOut(board: board, hcp: hcp, bidding: bidding, deal: deal)
       : Game(
           board: board,
@@ -53,6 +66,7 @@ class Game {
           bidding: bidding,
           deal: deal,
           lead: lead,
+          play: play,
         );
 
   /// Кой атакува – играчът отляво на [declarer].
@@ -251,6 +265,7 @@ class Game {
     if (bidding.isNotEmpty) 'bidding': bidding.map((b) => b.toJson()).toList(),
     if (deal != null) 'deal': deal!.toPbn(),
     'lead': ?lead,
+    if (play.isNotEmpty) 'play': play,
   };
 
   factory Game.fromJson(Map<String, dynamic> json) {
@@ -271,10 +286,14 @@ class Game {
       );
     }
 
+    final contract = Contract.fromJson(
+      json['contract'] as Map<String, dynamic>,
+    );
+    final declarer = Direction.values.byName(json['declarer'] as String);
     return Game(
       board: board,
-      contract: Contract.fromJson(json['contract'] as Map<String, dynamic>),
-      declarer: Direction.values.byName(json['declarer'] as String),
+      contract: contract,
+      declarer: declarer,
       tricksWon: json['tricksWon'] as int,
       hcp: hcp,
       bidding: bidding,
@@ -284,6 +303,13 @@ class Game {
         final int card when card >= 0 && card < 52 => card,
         _ => null,
       },
+      // И това поле го няма в старите записи.
+      play: Play.validCards(
+        json['play'],
+        deal: deal,
+        contract: contract,
+        declarer: declarer,
+      ),
     );
   }
 }

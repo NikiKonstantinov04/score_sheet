@@ -1,11 +1,13 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../services/double_dummy.dart';
 import '../widgets/contract_text.dart';
 import '../widgets/diagram_parts.dart';
+import '../widgets/discard_guard.dart';
 import '../widgets/game_colors.dart';
 
 /// Разиграване карта по карта; double dummy анализът оценява всяка карта на
@@ -15,11 +17,24 @@ class PlayScreen extends StatefulWidget {
   final Contract contract;
   final Direction declarer;
 
+  /// Записаната атака: разиграването започва с нея, ако е възможна.
+  final int? lead;
+
+  /// Записаното към борда разиграване, което се разглежда или продължава.
+  final List<int> saved;
+
+  /// Записва картите към борда (празен списък изтрива записаното) и връща
+  /// дали е успяло. Без него, напр. от началния екран, няма запис.
+  final Future<bool> Function(List<int> cards)? onSave;
+
   const PlayScreen({
     super.key,
     required this.deal,
     required this.contract,
     required this.declarer,
+    this.lead,
+    this.saved = const [],
+    this.onSave,
   });
 
   @override
@@ -30,10 +45,17 @@ class _PlayScreenState extends State<PlayScreen> {
   static const _letters = ['N', 'E', 'S', 'W'];
 
   /// Цялата линия; след „Назад“ [_position] е преди края ѝ.
-  List<int> _line = const [];
-  int _position = 0;
+  late List<int> _line = _startLine();
 
-  late Play _play = _playAt(0);
+  /// Завършеното се разглежда от атаката, а незавършеното се продължава.
+  late int _position = _line.length == 52 ? 1 : _line.length;
+
+  late Play _play = _playAt(_position);
+
+  late List<int> _saved = widget.saved;
+
+  /// При излизане се пита само ако линията е различна от тази.
+  late List<int> _settled = _line;
 
   /// Взятките на декларанта след всяка карта, по изиграните дотогава карти;
   /// null = анализът не е успял.
@@ -46,6 +68,17 @@ class _PlayScreenState extends State<PlayScreen> {
     cards: _line.sublist(0, position),
   );
 
+  List<int> _startLine() {
+    if (widget.saved.isNotEmpty) return widget.saved;
+    final lead = widget.lead;
+    final start = Play(
+      deal: widget.deal,
+      contract: widget.contract,
+      declarer: widget.declarer,
+    );
+    return lead != null && start.isLegal(lead) ? [lead] : const [];
+  }
+
   static String _key(List<int> cards) => cards.join(',');
 
   @override
@@ -54,8 +87,25 @@ class _PlayScreenState extends State<PlayScreen> {
     _analyse();
   }
 
+  bool _fillingPast = false;
+
+  /// Оценява текущия ход, а после и предишните, ако екранът не е започнал от
+  /// атаката.
   Future<void> _analyse() async {
-    final play = _play;
+    await _evaluate(_play);
+    if (_fillingPast) return;
+    _fillingPast = true;
+    while (mounted) {
+      final missing = Iterable<int>.generate(_position)
+          .where((i) => !_results.containsKey(_key(_line.sublist(0, i))))
+          .lastOrNull;
+      if (missing == null) break;
+      await _evaluate(_playAt(missing));
+    }
+    _fillingPast = false;
+  }
+
+  Future<void> _evaluate(Play play) async {
     final key = _key(play.cards);
     if (play.isFinished || _results[key] != null) return;
     List<int?>? result;
@@ -82,6 +132,70 @@ class _PlayScreenState extends State<PlayScreen> {
     }
     _goTo(_position + 1);
   }
+
+  /// Дали има какво да се запише; само атаката вече е в борда.
+  bool get _canSave =>
+      _line.isNotEmpty &&
+      !listEquals(_line, _saved) &&
+      !listEquals(_line, [widget.lead]);
+
+  Future<bool> _save() async {
+    final line = _line;
+    final continues =
+        line.length > _saved.length &&
+        listEquals(line.sublist(0, _saved.length), _saved);
+    if (!continues &&
+        !await _confirm(
+          'Замяна на разиграването',
+          'Към борда вече е записано друго разиграване. Да се замени ли?',
+          'Замени',
+        )) {
+      return false;
+    }
+    return _store(line);
+  }
+
+  Future<void> _deleteSaved() async {
+    if (await _confirm(
+      'Изтриване на разиграването',
+      'Записаното към борда разиграване ще се изтрие. '
+          'Резултатът не се променя.',
+      'Изтрий',
+    )) {
+      await _store(const []);
+    }
+  }
+
+  Future<bool> _store(List<int> cards) async {
+    final stored = await widget.onSave!(cards);
+    if (stored && mounted) {
+      setState(() {
+        _saved = cards;
+        _settled = cards.isEmpty ? _line : cards;
+      });
+    }
+    return stored;
+  }
+
+  Future<bool> _confirm(String title, String text, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Отказ'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   /// Колко взятки губи с [card] страната, която е на ход; null без анализ.
   int? _given(Play play, int card) {
@@ -114,37 +228,59 @@ class _PlayScreenState extends State<PlayScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Разиграване'), centerTitle: true),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => constraints.maxWidth >= 700
-              // Масата остава на екрана и при хоризонтален телефон.
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: FittedBox(
-                          child: SizedBox(width: 420, child: _buildTable()),
+      appBar: AppBar(
+        title: const Text('Разиграване'),
+        centerTitle: true,
+        actions: [
+          if (widget.onSave != null) ...[
+            if (_saved.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Изтрий записаното разиграване',
+                onPressed: _deleteSaved,
+              ),
+            IconButton(
+              icon: const Icon(Icons.save_outlined),
+              tooltip: 'Запази разиграването',
+              onPressed: _canSave ? _save : null,
+            ),
+          ],
+        ],
+      ),
+      body: DiscardGuard(
+        dirty: widget.onSave != null && !listEquals(_line, _settled),
+        onSave: _save,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 700
+                // Масата остава на екрана и при хоризонтален телефон.
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: FittedBox(
+                            child: SizedBox(width: 420, child: _buildTable()),
+                          ),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: _buildMoves(),
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: _buildMoves(),
+                        ),
                       ),
-                    ),
-                  ],
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    _buildTable(),
-                    const SizedBox(height: 8),
-                    ..._buildMoves(),
-                  ],
-                ),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      _buildTable(),
+                      const SizedBox(height: 8),
+                      ..._buildMoves(),
+                    ],
+                  ),
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
@@ -164,7 +300,8 @@ class _PlayScreenState extends State<PlayScreen> {
               ),
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
+                  // maybePop, за да се попита за незаписаното.
+                  onPressed: () => Navigator.maybePop(context),
                   child: const Text('Стоп'),
                 ),
               ),

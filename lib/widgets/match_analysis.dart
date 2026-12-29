@@ -28,7 +28,10 @@ class AnalysedGame {
 class MatchAnalysis extends StatefulWidget {
   final List<AnalysedGame> games;
 
-  const MatchAnalysis({super.key, required this.games});
+  /// Отваря разиграването на играта; без него няма бутон „Разиграй“.
+  final void Function(AnalysedGame game)? onPlay;
+
+  const MatchAnalysis({super.key, required this.games, this.onPlay});
 
   @override
   State<MatchAnalysis> createState() => _MatchAnalysisState();
@@ -291,6 +294,24 @@ class _MatchAnalysisState extends State<MatchAnalysis>
                   if (g.game.board.number == _selected) g.game,
               ],
             ),
+            if (widget.onPlay case final onPlay?)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final g in widget.games)
+                    if (g.game.board.number == _selected && !g.game.isPassedOut)
+                      OutlinedButton(
+                        onPressed: () => onPlay(g),
+                        child: Text(
+                          g.table == null
+                              ? 'Разиграй'
+                              : 'Разиграй (маса ${g.table})',
+                        ),
+                      ),
+                ],
+              ),
           ],
         ),
       ),

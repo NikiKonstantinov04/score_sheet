@@ -251,6 +251,87 @@ void main() {
     ]);
   });
 
+  testWidgets('Каре се пренася с копиран текст и се връща с „Върни“', (
+    tester,
+  ) async {
+    String? clipboard;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return call.method == 'Clipboard.getData' ? {'text': ?clipboard} : null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await openMatch(
+      tester,
+      Match()
+        ..addGame(game(1))
+        ..addGame(game(5)),
+      const Size(360, 740),
+    );
+
+    Future<void> exchange(String option) async {
+      await tester.tap(find.byTooltip('Обмен на мача'));
+      await tester.pumpAndSettle();
+      await tapText(tester, option);
+    }
+
+    await exchange('Изпрати данни');
+    expect(find.text('QR код за мача'), findsOneWidget);
+    await tapText(tester, 'Копирай като текст');
+    expect(clipboard, 'BS2;0;1:1SN7H20;5:1SN7H20');
+
+    clipboard = 'BS2;0;2:3SS9H25;3:PH18;7:P';
+    await exchange('Постави копиран код');
+    expect(
+      find.textContaining('В кода: каре, 3 борда, от 2 до 7.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('бордове тук (2) ще се заменят'), findsOne);
+    await tapText(tester, 'Отказ');
+    expect(await savedBoards(), [1, 5]);
+
+    await exchange('Постави копиран код');
+    await tapText(tester, 'Презапиши');
+    expect(await savedBoards(), [2, 3, 7]);
+    await tapText(tester, 'Върни');
+    expect(await savedBoards(), [1, 5]);
+
+    clipboard = 'BS2;1;2:3NS9';
+    await exchange('Постави копиран код');
+    expect(
+      find.text('Кодът е от отборен мач и не може да се внесе в каре'),
+      findsOneWidget,
+    );
+    expect(await savedBoards(), [1, 5]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Код от каре не влиза в отборен мач', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MatchScreen(
+          mode: MatchMode.teamMatch,
+          existingTable1: Match(),
+          existingTable2: Match(),
+          savedMatchId: '1',
+          savedMatchName: 'Отборен',
+        ),
+      ),
+    );
+    final state = tester.state(find.byType(MatchScreen)) as dynamic;
+    state.importQr('BS2;0;1:3NS9H25');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Кодът е от каре и не може да се внесе в отборен мач'),
+      findsOneWidget,
+    );
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   testWidgets('QR импорт на двете маси не губи картите', (tester) async {
     tester.view.physicalSize = const Size(500, 860);
     tester.view.devicePixelRatio = 1;

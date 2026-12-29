@@ -4,8 +4,8 @@ import 'package:file_picker/file_picker.dart';
 
 import 'pbn.dart';
 
-/// Пита за PBN файл и чете раздаванията от него. Връща null при отказ и при
-/// грешка, за която [onError] е получил съобщение.
+/// Пита за PBN файл и чете раздаванията и резултатите от него. Връща null при
+/// отказ и при грешка, за която [onError] е получил съобщение.
 Future<PbnImport?> pickPbnFile(void Function(String message) onError) async {
   final PbnImport import;
   try {
@@ -26,7 +26,10 @@ Future<PbnImport?> pickPbnFile(void Function(String message) onError) async {
     onError('Файлът не може да се прочете: $e');
     return null;
   }
-  if (import.deals.isEmpty) {
+  if (import.deals.isEmpty &&
+      import.results.isEmpty &&
+      import.otherZone.isEmpty &&
+      import.ambiguous.isEmpty) {
     onError('Във файла няма раздавания в PBN формат');
     return null;
   }

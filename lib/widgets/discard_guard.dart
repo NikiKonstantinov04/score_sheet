@@ -2,13 +2,24 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
+enum _Answer { stay, discard, save }
+
 /// Пита, преди връщане назад или затваряне на прозореца да изхвърли
 /// незаписани промени.
 class DiscardGuard extends StatefulWidget {
   final bool dirty;
+
+  /// Записва промените и връща дали е успяло; без него въпросът е само дали
+  /// да се изхвърлят.
+  final Future<bool> Function()? onSave;
   final Widget child;
 
-  const DiscardGuard({super.key, required this.dirty, required this.child});
+  const DiscardGuard({
+    super.key,
+    required this.dirty,
+    this.onSave,
+    required this.child,
+  });
 
   @override
   State<DiscardGuard> createState() => _DiscardGuardState();
@@ -43,33 +54,50 @@ class _DiscardGuardState extends State<DiscardGuard> {
     if (!widget.dirty || _open.lastWhere((g) => g.widget.dirty) != this) {
       return AppExitResponse.exit;
     }
-    return await _confirmDiscard()
+    return await _confirmLeave()
         ? AppExitResponse.exit
         : AppExitResponse.cancel;
   }
 
-  Future<bool> _confirmDiscard() async {
+  /// Връща true, ако може да се излезе: промените са записани или отказани.
+  Future<bool> _confirmLeave() async {
     if (_asking != null) return false;
     _asking = this;
     try {
-      final discard = await showDialog<bool>(
+      final onSave = widget.onSave;
+      final answer = await showDialog<_Answer>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Незаписани промени'),
           content: const Text('Ако излезете, въведеното ще се загуби.'),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(context, _Answer.discard),
               child: const Text('Излез без запис'),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Остани'),
-            ),
+            if (onSave == null)
+              FilledButton(
+                onPressed: () => Navigator.pop(context, _Answer.stay),
+                child: const Text('Остани'),
+              )
+            else ...[
+              TextButton(
+                onPressed: () => Navigator.pop(context, _Answer.stay),
+                child: const Text('Остани'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, _Answer.save),
+                child: const Text('Запази'),
+              ),
+            ],
           ],
         ),
       );
-      return discard ?? false;
+      return switch (answer) {
+        _Answer.discard => true,
+        _Answer.save => await onSave!(),
+        _Answer.stay || null => false,
+      };
     } finally {
       if (_asking == this) _asking = null;
     }
@@ -81,8 +109,8 @@ class _DiscardGuardState extends State<DiscardGuard> {
       canPop: !widget.dirty,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        final discard = await _confirmDiscard();
-        if (discard && context.mounted) Navigator.pop(context);
+        final leave = await _confirmLeave();
+        if (leave && context.mounted) Navigator.pop(context);
       },
       child: widget.child,
     );

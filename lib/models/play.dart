@@ -38,6 +38,27 @@ class Play {
     cards.forEach(_add);
   }
 
+  /// Картите от запис, ако поредицата е възможна за това раздаване; иначе
+  /// празен списък, за да не се губи бордът заради нея.
+  static List<int> validCards(
+    Object? cards, {
+    required Deal? deal,
+    required Contract contract,
+    required Direction declarer,
+  }) {
+    if (deal == null || cards is! List || cards.length > 52) return const [];
+    try {
+      return Play(
+        deal: deal,
+        contract: contract,
+        declarer: declarer,
+        cards: cards.cast<int>(),
+      ).cards;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Същото разиграване с още една карта.
   Play play(int card) => Play(
     deal: deal,
