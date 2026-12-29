@@ -71,6 +71,7 @@ void main() {
       // Първи свободен е 1, следващият след него е 3, защото 2 е игран.
       await tapText(tester, 'ДОБАВИ БОРД');
       await tapText(tester, '♠');
+      await tapText(tester, 'N');
       await tester.enterText(find.byType(TextField), '22');
       await tester.pumpAndSettle();
       await tapText(tester, 'ЗАПАЗИ И СЛЕДВАЩ БОРД');
@@ -84,6 +85,60 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Незаписани промени'), findsNothing);
       expect(find.text('ДОБАВИ БОРД'), findsOneWidget);
+    });
+  }
+
+  for (final mode in MatchMode.values) {
+    testWidgets('Списък: един ред на борд на телефон (${mode.name})', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final deal = Deal.tryParse(
+        'N:QJ6.K652.J85.T98 873.J97.AT764.Q4 K5.T83.KQ9.A7652 AT942.AQ4.32.KJ3',
+      )!;
+      Game played(int board, int level, int tricks, {Deal? deal}) => Game(
+        board: Board.auto(board),
+        contract: Contract(level: level, suit: Suit.noTrump, redoubled: true),
+        declarer: Direction.west,
+        tricksWon: tricks,
+        hcp: 20,
+        deal: deal,
+      );
+      final match = Match(
+        initialGames: [
+          played(1, 3, 9),
+          played(2, 3, 11, deal: deal),
+          played(3, 7, 0),
+          Game.passedOut(board: Board.auto(4), hcp: 20),
+        ],
+      );
+      final kare = mode == MatchMode.singleTable;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MatchScreen(
+            mode: mode,
+            existingSingleMatch: kare ? match : null,
+            existingTable1: kare ? null : match,
+            existingTable2: kare ? null : Match(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final text in ['=', '+2', '-13', 'Всички пас']) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      for (var board = 1; board <= 4; board++) {
+        expect(
+          tester.getSize(find.byKey(Key('game_$board'))).height,
+          lessThanOrEqualTo(56),
+          reason: 'борд $board',
+        );
+      }
+      // Картите са известни само за борд 2.
+      expect(find.byTooltip('Hand'), findsOneWidget);
     });
   }
 
@@ -107,6 +162,7 @@ void main() {
   testWidgets('Анонси: назад с промени пита', (tester) async {
     await openMatch(tester, Match(), const Size(1366, 768));
     await tapText(tester, 'ДОБАВИ БОРД');
+    await tapText(tester, 'Още');
     await tapText(tester, 'Анонси');
     await tapText(tester, 'Pass');
     await tester.pageBack();
@@ -387,6 +443,7 @@ void main() {
     // Промени има и в борда, и в анонсите над него.
     await tapText(tester, 'ДОБАВИ БОРД');
     await tapText(tester, '♠');
+    await tapText(tester, 'Още');
     await tapText(tester, 'Анонси');
     await tapText(tester, 'Pass');
 

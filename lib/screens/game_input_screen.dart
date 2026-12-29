@@ -48,7 +48,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   int _level = 1;
   Suit? _suit;
-  Direction _declarer = Direction.north;
+  Direction? _declarer; // null = още не е избран
   bool _doubled = false;
   bool _redoubled = false;
   bool _passedOut = false; // четири паса – без договор
@@ -73,6 +73,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
   int? _hcp; // null = още не е въведено (или е невалидно)
   final _hcpController = TextEditingController();
   final _hcpFocus = FocusNode();
+
+  /// Отворено ли е „Още“ (анонси, атака, карти).
+  late bool _showMore;
+  final _moreKey = GlobalKey();
 
   @override
   void initState() {
@@ -109,6 +113,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
     }
     _deal ??= widget.knownDeal?.call(_currentBoard.number);
     if (_hcp == null) _fillHcp();
+    _showMore = _entered.isNotEmpty;
     _initial = _snapshot;
   }
 
@@ -225,43 +230,39 @@ class _GameInputScreenState extends State<GameInputScreen> {
     return KeyEventResult.ignored;
   }
 
-  bool _isSideVulnerable(String side) {
-    final zone = _currentBoard.zone;
-    final isNS = (side == 'N' || side == 'S');
-    switch (zone) {
-      case Zones.none:
-        return false;
-      case Zones.ns:
-        return isNS;
-      case Zones.ew:
-        return !isNS;
-      case Zones.all:
-        return true;
-    }
-  }
-
-  Color _sideColor(String side) {
-    return _isSideVulnerable(side)
-        ? Colors.red.withValues(alpha: 0.25)
-        : Colors.green.withValues(alpha: 0.25);
-  }
-
+  /// Въведеният договор или какво още липсва в него.
   String get _previewText {
-    if (_suit == null && !_passedOut) return 'Изберете цвят';
-    final sb = StringBuffer();
-    if (_passedOut) {
-      sb.write('Всички пас');
-    } else {
-      sb.write('$_level${_suit!.symbol}');
-      if (_doubled) sb.write(' X');
-      if (_redoubled) sb.write(' XX');
-      sb.write(' от ${_declarer.bgName}');
-      sb.write(', $_tricks взятки');
-    }
-    if (widget.showHcpField) {
-      sb.write(' • HCP: ${_hcp ?? '?'}');
-    }
-    return sb.toString();
+    if (_passedOut) return 'Всички пас';
+    if (_suit == null) return 'Изберете цвят';
+    final contract =
+        '$_level${_suit!.symbol}'
+        '${_doubled ? ' X' : ''}${_redoubled ? ' XX' : ''}';
+    final declarer = _declarer;
+    return declarer == null
+        ? '$contract – изберете декларант'
+        : '$contract от ${declarer.bgName}, $_tricks взятки';
+  }
+
+  /// Кое от „Още“ вече е въведено. Скритите карти не се издават.
+  List<String> get _entered => [
+    if (_bidding.isNotEmpty) 'анонси',
+    if (_lead != null) 'атака',
+    if (_deal != null && !_dealHidden) 'карти',
+  ];
+
+  void _toggleMore() {
+    setState(() => _showMore = !_showMore);
+    if (!_showMore) return;
+    // Новото се отваря под екрана – показва се веднага.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final more = _moreKey.currentContext;
+      if (more == null) return;
+      Scrollable.ensureVisible(
+        more,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeInOut,
+      );
+    });
   }
 
   String _differenceText() {
@@ -282,7 +283,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
   Game? _createGame() {
     final game = _currentGame;
     if (game == null) {
-      _showMessage('Моля, изберете цвят');
+      _showMessage(
+        _suit == null ? 'Моля, изберете цвят' : 'Моля, изберете декларант',
+      );
       return null;
     }
     if (widget.showHcpField && _hcp == null) {
@@ -319,7 +322,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
         deal: _deal,
       );
     }
-    if (_suit == null) return null;
+    if (_suit == null || _declarer == null) return null;
     return Game(
       board: _currentBoard,
       contract: Contract(
@@ -328,7 +331,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
         doubled: _doubled,
         redoubled: _redoubled,
       ),
-      declarer: _declarer,
+      declarer: _declarer!,
       tricksWon: _tricks,
       bidding: _bidding,
       hcp: hcp,
@@ -338,7 +341,9 @@ class _GameInputScreenState extends State<GameInputScreen> {
     );
   }
 
-  Direction get _leader => Game.leaderFor(_declarer);
+  /// Кой атакува; null, докато няма декларант.
+  Direction? get _leader =>
+      _declarer == null ? null : Game.leaderFor(_declarer!);
 
   /// Дали [card] може да е атаката. Скритите карти не участват, за да не
   /// се издадат.
@@ -358,7 +363,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Атака от ${_leader.bgName}',
+                'Атака от ${_leader!.bgName}',
                 style: Theme.of(context).textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.bold),
               ),
@@ -652,18 +657,19 @@ class _GameInputScreenState extends State<GameInputScreen> {
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
-            padding: EdgeInsets.all(isLandscape ? 8 : 16),
-            child: _buildSaveButtons(isLandscape),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: _buildBottomBar(theme, isLandscape),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildSaveButtons(bool isLandscape) {
+  /// Проверката на въведеното и записът – винаги на екрана.
+  Widget _buildBottomBar(ThemeData theme, bool isLandscape) {
     final style = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(
-        Size.fromHeight(isLandscape ? 44 : 56),
+        Size.fromHeight(isLandscape ? 44 : 52),
       ),
       shape: WidgetStatePropertyAll(
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -672,140 +678,122 @@ class _GameInputScreenState extends State<GameInputScreen> {
         TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
       ),
     );
+    const saveLabel = Text('ЗАПАЗИ РЕЗУЛТАТА', textAlign: TextAlign.center);
 
-    final saveButton = FilledButton(
+    final preview = _buildPreview(theme);
+    // Главният бутон е този, който се ползва на всеки борд.
+    final mainButton = FilledButton(
       style: style,
-      onPressed: _save,
-      child: const Text('ЗАПАЗИ РЕЗУЛТАТА'),
+      onPressed: widget.onNext == null ? _save : () => _save(next: true),
+      child: widget.onNext == null
+          ? saveLabel
+          : const Text('ЗАПАЗИ И СЛЕДВАЩ БОРД', textAlign: TextAlign.center),
     );
-    if (widget.onNext == null) return saveButton;
+    final closeButton = widget.onNext == null
+        ? null
+        : TextButton(
+            style: style.copyWith(
+              minimumSize: const WidgetStatePropertyAll(Size.fromHeight(44)),
+            ),
+            onPressed: _save,
+            child: saveLabel,
+          );
 
-    final nextButton = OutlinedButton(
-      style: style,
-      onPressed: () => _save(next: true),
-      child: const Text('ЗАПАЗИ И СЛЕДВАЩ БОРД'),
-    );
     return isLandscape
         ? Row(
+            spacing: 12,
             children: [
-              Expanded(child: nextButton),
-              const SizedBox(width: 12),
-              Expanded(child: saveButton),
+              Expanded(flex: 3, child: preview),
+              if (closeButton != null) Expanded(flex: 2, child: closeButton),
+              Expanded(flex: 3, child: mainButton),
             ],
           )
         : Column(
             mainAxisSize: MainAxisSize.min,
-            children: [nextButton, const SizedBox(height: 8), saveButton],
+            children: [
+              preview,
+              const SizedBox(height: 8),
+              mainButton,
+              ?closeButton,
+            ],
           );
   }
 
-  /// Portrait layout – вертикален списък със секции.
+  /// Portrait layout – задължителното е на един екран, останалото е в „Още“.
   Widget _buildPortraitLayout(ThemeData theme) {
-    return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      children: [
-        _buildBoardHeader(theme),
-        const SizedBox(height: 12),
-        _buildContractCard(theme),
-        const SizedBox(height: 12),
-        _buildDeclarerCard(theme),
-        const SizedBox(height: 12),
-        _buildBiddingCard(theme),
-        const SizedBox(height: 12),
-        _buildResultCard(theme),
-        const SizedBox(height: 12),
-        _buildDealCard(),
-        const SizedBox(height: 16),
-        _buildPreview(theme),
-      ],
-    );
-  }
-
-  /// Landscape layout – 2 реда × 2 колони.
-  /// Ред 1: Борд | Контракт
-  /// Ред 2: Декларант + Анонси | Резултат
-  /// Отдолу: Разпределение и Preview
-  Widget _buildLandscapeLayout(ThemeData theme) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Ред 1: Борд | Контракт
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildBoardHeader(theme)),
-                const SizedBox(width: 12),
-                Expanded(child: _buildContractCard(theme)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          // Ред 2: Декларант + Анонси | Резултат (без празно място в декларанта)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildDeclarerCard(theme),
-                      const SizedBox(height: 12),
-                      Expanded(child: _buildBiddingCard(theme)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: _buildResultCard(theme)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          _buildDealCard(),
-          const SizedBox(height: 12),
-          _buildPreview(theme),
+          _buildCard(theme, [
+            _buildBoardHeader(theme),
+            ..._buildContract(theme),
+            const SizedBox(height: 8),
+            ..._buildDeclarer(theme),
+            const SizedBox(height: 4),
+            ..._buildResult(theme),
+          ]),
+          ..._buildMore(theme),
         ],
       ),
     );
   }
 
-  /// Live preview контейнер.
-  Widget _buildPreview(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: theme.colorScheme.primary.withValues(alpha: 0.2),
-        ),
-      ),
+  /// Landscape layout – договорът е отляво, декларантът и взятките отдясно.
+  Widget _buildLandscapeLayout(ThemeData theme) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: _buildCard(theme, [
+                    _buildBoardHeader(theme),
+                    ..._buildContract(theme),
+                  ]),
+                ),
+                Expanded(
+                  child: _buildCard(theme, [
+                    ..._buildDeclarer(theme),
+                    const SizedBox(height: 4),
+                    ..._buildResult(theme),
+                  ]),
+                ),
+              ],
+            ),
+          ),
+          ..._buildMore(theme),
+        ],
+      ),
+    );
+  }
+
+  /// Договорът и точките – за проверка преди запис.
+  Widget _buildPreview(ThemeData theme) {
+    final score = _previewScoreText;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _previewText,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium,
+        ),
+        if (score != null)
           Text(
-            _previewText,
+            score,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.bold,
-              color: theme.colorScheme.onPrimaryContainer,
             ),
           ),
-          if (_previewScoreText != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              _previewScoreText!,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
-            ),
-          ],
-        ],
-      ),
+      ],
     );
   }
 
@@ -834,276 +822,386 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   // ==================== СЕКЦИИ ====================
 
-  Widget _buildBoardHeader(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.dividerColor, width: 1.5),
-      ),
+  Widget _buildCard(ThemeData theme, List<Widget> children) => Card(
+    margin: EdgeInsets.zero,
+    elevation: 0,
+    color: theme.colorScheme.surfaceContainerLowest,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: theme.colorScheme.outlineVariant),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _buildSideBox('NORTH', isHorizontal: true),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _buildSideBox('WEST', isHorizontal: false),
-              Expanded(
-                child: InkWell(
-                  onTap: () => _showBoardPickerModal(context),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${_currentBoard.number}',
-                          style: theme.textTheme.displaySmall?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.edit_outlined,
-                          size: 18,
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.7,
-                          ),
-                        ),
-                      ],
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ),
+  );
+
+  Widget _buildLabel(ThemeData theme, String text) => Text(
+    text,
+    style: theme.textTheme.labelLarge?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    ),
+  );
+
+  /// Номерът на борда с дилъра и зоната; докосване отваря избора на борд.
+  Widget _buildBoardHeader(ThemeData theme) {
+    return InkWell(
+      key: const ValueKey('board_picker'),
+      onTap: () => _showBoardPickerModal(context),
+      borderRadius: BorderRadius.circular(8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: [
+            Text(
+              'Борд ${_currentBoard.number}',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            Icon(Icons.expand_more, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    'Дилър: ${_currentBoard.dealer.bgName}',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  Text(
+                    'Зона: ${_currentBoard.zone.bgName}',
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildContract(ThemeData theme) => [
+    _buildLabel(theme, 'Договор'),
+    LevelChips(selected: _passedOut ? null : _level, onSelected: _setLevel),
+    SuitChips(
+      selected: _suit,
+      onSelected: (suit) {
+        setState(() => _suit = suit);
+        _setPassedOut(false);
+      },
+    ),
+    ChipRow(
+      children: [
+        FilterChip(
+          label: chipLabel(
+            Text(
+              'Контра',
+              style: TextStyle(fontWeight: _doubled ? FontWeight.bold : null),
+            ),
+          ),
+          labelPadding: EdgeInsets.zero,
+          padding: const EdgeInsets.all(2),
+          showCheckmark: false,
+          selected: _doubled,
+          onSelected: (value) {
+            setState(() {
+              _doubled = value;
+              if (_doubled) _redoubled = false;
+            });
+            _setPassedOut(false);
+          },
+          selectedColor: Colors.red.withValues(alpha: 0.3),
+          side: _doubled ? const BorderSide(color: Colors.red, width: 2) : null,
+        ),
+        FilterChip(
+          label: chipLabel(
+            Text(
+              'Реконтра',
+              style: TextStyle(fontWeight: _redoubled ? FontWeight.bold : null),
+            ),
+          ),
+          labelPadding: EdgeInsets.zero,
+          padding: const EdgeInsets.all(2),
+          showCheckmark: false,
+          selected: _redoubled,
+          onSelected: (value) {
+            setState(() {
+              _redoubled = value;
+              if (_redoubled) _doubled = false;
+            });
+            _setPassedOut(false);
+          },
+          selectedColor: Colors.blue.withValues(alpha: 0.3),
+          side: _redoubled
+              ? const BorderSide(color: Colors.blue, width: 2)
+              : null,
+        ),
+        FilterChip(
+          label: chipLabel(
+            Text(
+              'Всички пас',
+              style: TextStyle(fontWeight: _passedOut ? FontWeight.bold : null),
+            ),
+          ),
+          labelPadding: EdgeInsets.zero,
+          padding: const EdgeInsets.all(2),
+          showCheckmark: false,
+          selected: _passedOut,
+          onSelected: _setPassedOut,
+          side: _passedOut
+              ? BorderSide(color: theme.colorScheme.primary, width: 2)
+              : null,
+        ),
+      ],
+    ),
+  ];
+
+  List<Widget> _buildDeclarer(ThemeData theme) => [
+    _buildLabel(theme, 'Декларант'),
+    const SizedBox(height: 4),
+    DeclarerSelector(
+      // При четири паса няма декларант.
+      selected: _passedOut ? null : _declarer,
+      onSelected: _passedOut
+          ? null
+          : (declarer) => setState(() => _declarer = declarer),
+    ),
+  ];
+
+  /// Взятките, а в каре и HCP.
+  List<Widget> _buildResult(ThemeData theme) => [
+    Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        // На тесен телефон надписът минава на нов ред.
+        Expanded(child: Text('Взятки', style: theme.textTheme.bodyLarge)),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_suit != null && _tricks != 6 + _level)
+              IconButton(
+                onPressed: () => setState(() {
+                  _tricksEdited = false;
+                  _syncTricks();
+                }),
+                icon: Icon(
+                  Icons.refresh,
+                  color: theme.colorScheme.primary,
+                  size: 20,
+                ),
+                tooltip: 'Върни на =',
+              ),
+            IconButton.filledTonal(
+              icon: const Icon(Icons.remove),
+              onPressed: !_passedOut && _tricks > 0
+                  ? () => _changeTricks(-1)
+                  : null,
+            ),
+            SizedBox(
+              width: 68,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _passedOut ? '–' : '$_tricks',
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
+                  if (_suit != null)
+                    Text(
+                      _differenceText(),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: _differenceColor(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton.filledTonal(
+              icon: const Icon(Icons.add),
+              onPressed: !_passedOut && _tricks < 13
+                  ? () => _changeTricks(1)
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    ),
+    if (widget.showHcpField) ...[
+      const SizedBox(height: 8),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('HCP в NS', style: theme.textTheme.bodyLarge),
+                if (_hcpFromHiddenDeal)
+                  Text('Празно = от картите', style: theme.textTheme.bodySmall)
+                else if (_hcp == null)
+                  Text(
+                    'Въведете 0–40',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  )
+                else if (_deal != null && !_dealHidden && _hcp != _deal!.nsHcp)
+                  Text(
+                    'По картите: ${_deal!.nsHcp}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton.filledTonal(
+                icon: const Icon(Icons.remove),
+                onPressed: _hcp == 0 ? null : () => _changeHcp(-1),
+              ),
+              Container(
+                width: 68,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: TextField(
+                  controller: _hcpController,
+                  focusNode: _hcpFocus,
+                  textAlign: TextAlign.center,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(2),
+                  ],
+                  decoration: const InputDecoration(
+                    hintText: '?',
+                    isDense: true,
+                    // Рамката и без това добавя по 4 px; повече реже числото.
+                    contentPadding: EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                  // Маркира старото число, за да се презапише.
+                  onTap: () => _hcpController.selection = TextSelection(
+                    baseOffset: 0,
+                    extentOffset: _hcpController.text.length,
+                  ),
+                  onChanged: (text) {
+                    final value = int.tryParse(text);
+                    setState(
+                      () => _hcp = value != null && value <= 40 ? value : null,
+                    );
+                  },
                 ),
               ),
-              _buildSideBox('EAST', isHorizontal: false),
+              IconButton.filledTonal(
+                icon: const Icon(Icons.add),
+                onPressed: _hcp == 40 ? null : () => _changeHcp(1),
+              ),
             ],
-          ),
-          const SizedBox(height: 4),
-          _buildSideBox('SOUTH', isHorizontal: true),
-          const SizedBox(height: 8),
-          Text(
-            'Зона: ${_currentBoard.zone.bgName}',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
           ),
         ],
       ),
-    );
-  }
+    ],
+  ];
 
-  bool _isDealerSide(String side) {
-    final dealer = _currentBoard.dealer;
-    if (side.startsWith('N')) return dealer == Direction.north;
-    if (side.startsWith('E')) return dealer == Direction.east;
-    if (side.startsWith('S')) return dealer == Direction.south;
-    if (side.startsWith('W')) return dealer == Direction.west;
-    return false;
-  }
-
-  Widget _buildSideBox(String side, {required bool isHorizontal}) {
-    final isDealer = _isDealerSide(side);
-    final sideLetter = side.substring(0, 1);
-    final isVulnerable = _isSideVulnerable(sideLetter);
-    final theme = Theme.of(context);
-
-    final Color bgColor;
-    final Border border;
-    final Color textColor;
-
-    if (isDealer) {
-      bgColor = Colors.white;
-      final vulColor = isVulnerable ? Colors.red : Colors.green;
-      border = Border.all(color: vulColor, width: 2.5);
-      textColor = Colors.black;
-    } else {
-      bgColor = _sideColor(sideLetter);
-      border = Border.all(color: theme.dividerColor);
-      textColor = theme.colorScheme.onSurface;
-    }
-
-    return Container(
-      width: isHorizontal ? 100 : 36,
-      height: isHorizontal ? 36 : 100,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(6),
-        border: border,
-      ),
-      child: RotatedBox(
-        quarterTurns: isHorizontal ? 0 : 1,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              side,
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 12,
-                letterSpacing: 1.2,
-                color: textColor,
+  /// Незадължителното: анонси, атака и карти.
+  List<Widget> _buildMore(ThemeData theme) {
+    final entered = _entered;
+    return [
+      Semantics(
+        key: _moreKey,
+        button: true,
+        expanded: _showMore,
+        child: InkWell(
+          onTap: _toggleMore,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Text('Още', style: theme.textTheme.titleSmall),
+                  Expanded(
+                    child: Text(
+                      entered.isEmpty
+                          ? 'анонси, атака, карти'
+                          : 'въведени: ${entered.join(', ')}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Icon(_showMore ? Icons.expand_less : Icons.expand_more),
+                ],
               ),
             ),
-            // Името на посоката остава видимо и при дилъра.
-            if (isDealer)
+          ),
+        ),
+      ),
+      if (_showMore) ...[
+        _buildBiddingCard(theme),
+        const SizedBox(height: 8),
+        _buildCard(theme, [_buildLead(theme)]),
+        const SizedBox(height: 8),
+        _buildDealCard(),
+      ],
+    ];
+  }
+
+  Widget _buildLead(ThemeData theme) => Row(
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Атака', style: theme.textTheme.bodyLarge),
+            if (_leader == null && !_passedOut)
+              Text('Първо изберете декларант', style: theme.textTheme.bodySmall)
+            else if (_lead != null && !_canLead(_lead!))
               Text(
-                'DEALER',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 8,
-                  letterSpacing: 1,
-                  height: 1,
-                  color: textColor,
+                'Не е в ръката на ${_leader?.bgName}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
                 ),
               ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildContractCard(ThemeData theme) {
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Контракт',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 16),
-            LevelChips(
-              selected: _passedOut ? null : _level,
-              onSelected: _setLevel,
-            ),
-            const SizedBox(height: 12),
-            SuitChips(
-              selected: _suit,
-              onSelected: (suit) {
-                setState(() => _suit = suit);
-                _setPassedOut(false);
-              },
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                FilterChip(
-                  label: Text(
-                    'Контра',
-                    style: TextStyle(
-                      fontWeight: _doubled ? FontWeight.bold : null,
-                    ),
-                  ),
-                  selected: _doubled,
-                  onSelected: (value) {
-                    setState(() {
-                      _doubled = value;
-                      if (_doubled) _redoubled = false;
-                    });
-                    _setPassedOut(false);
-                  },
-                  selectedColor: Colors.red.withValues(alpha: 0.3),
-                  checkmarkColor: Colors.red,
-                  side: _doubled
-                      ? const BorderSide(color: Colors.red, width: 2)
-                      : null,
-                ),
-                FilterChip(
-                  label: Text(
-                    'Реконтра',
-                    style: TextStyle(
-                      fontWeight: _redoubled ? FontWeight.bold : null,
-                    ),
-                  ),
-                  selected: _redoubled,
-                  onSelected: (value) {
-                    setState(() {
-                      _redoubled = value;
-                      if (_redoubled) _doubled = false;
-                    });
-                    _setPassedOut(false);
-                  },
-                  selectedColor: Colors.blue.withValues(alpha: 0.3),
-                  checkmarkColor: Colors.blue,
-                  side: _redoubled
-                      ? const BorderSide(color: Colors.blue, width: 2)
-                      : null,
-                ),
-                FilterChip(
-                  label: Text(
-                    'Всички пас',
-                    style: TextStyle(
-                      fontWeight: _passedOut ? FontWeight.bold : null,
-                    ),
-                  ),
-                  selected: _passedOut,
-                  onSelected: _setPassedOut,
-                  side: _passedOut
-                      ? BorderSide(color: theme.colorScheme.primary, width: 2)
-                      : null,
-                ),
-              ],
-            ),
-          ],
+      if (_lead != null)
+        IconButton(
+          onPressed: () => setState(() => _lead = null),
+          icon: const Icon(Icons.close, size: 20),
+          tooltip: 'Изчисти атаката',
         ),
-      ),
-    );
-  }
-
-  Widget _buildDeclarerCard(ThemeData theme) {
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Декларант',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 16),
-            DeclarerSelector(
-              selected: _declarer,
-              // При четири паса няма декларант.
-              onSelected: _passedOut
-                  ? null
-                  : (declarer) => setState(() => _declarer = declarer),
-            ),
-          ],
+      OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
         ),
+        onPressed: _leader == null || _passedOut ? null : _pickLead,
+        child: Text(_lead == null ? 'Избери' : Deal.cardText(_lead!)),
       ),
-    );
-  }
+    ],
+  );
 
   Widget _buildBiddingCard(ThemeData theme) {
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       color: theme.colorScheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
@@ -1169,213 +1267,6 @@ class _GameInputScreenState extends State<GameInputScreen> {
                 ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildResultCard(ThemeData theme) {
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Резултат',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // На тесен телефон надписът минава на нов ред.
-                Expanded(
-                  child: Text('Взети взятки', style: theme.textTheme.bodyLarge),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_suit != null && _tricks != 6 + _level)
-                      IconButton(
-                        onPressed: () => setState(() {
-                          _tricksEdited = false;
-                          _syncTricks();
-                        }),
-                        icon: Icon(
-                          Icons.refresh,
-                          color: theme.colorScheme.primary,
-                          size: 20,
-                        ),
-                        tooltip: 'Върни на =',
-                      ),
-                    IconButton.filledTonal(
-                      icon: const Icon(Icons.remove),
-                      onPressed: !_passedOut && _tricks > 0
-                          ? () => _changeTricks(-1)
-                          : null,
-                    ),
-                    SizedBox(
-                      width: 68,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _passedOut ? '–' : '$_tricks',
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          if (_suit != null)
-                            Text(
-                              _differenceText(),
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: _differenceColor(),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    IconButton.filledTonal(
-                      icon: const Icon(Icons.add),
-                      onPressed: !_passedOut && _tricks < 13
-                          ? () => _changeTricks(1)
-                          : null,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Атака', style: theme.textTheme.bodyLarge),
-                      if (_lead != null && !_canLead(_lead!))
-                        Text(
-                          'Не е в ръката на ${_leader.bgName}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.error,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (_lead != null)
-                  IconButton(
-                    onPressed: () => setState(() => _lead = null),
-                    icon: const Icon(Icons.close, size: 20),
-                    tooltip: 'Изчисти атаката',
-                  ),
-                OutlinedButton(
-                  onPressed: _passedOut ? null : _pickLead,
-                  child: Text(_lead == null ? 'Избери' : Deal.cardText(_lead!)),
-                ),
-              ],
-            ),
-            if (widget.showHcpField) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Divider(),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('HCP в NS', style: theme.textTheme.bodyLarge),
-                        if (_hcpFromHiddenDeal)
-                          Text(
-                            'Празно = от картите',
-                            style: theme.textTheme.bodySmall,
-                          )
-                        else if (_hcp == null)
-                          Text(
-                            'Въведете 0–40',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.error,
-                            ),
-                          )
-                        else if (_deal != null &&
-                            !_dealHidden &&
-                            _hcp != _deal!.nsHcp)
-                          Text(
-                            'По картите: ${_deal!.nsHcp}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.error,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton.filledTonal(
-                        icon: const Icon(Icons.remove),
-                        onPressed: _hcp == 0 ? null : () => _changeHcp(-1),
-                      ),
-                      Container(
-                        width: 68,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: TextField(
-                          controller: _hcpController,
-                          focusNode: _hcpFocus,
-                          textAlign: TextAlign.center,
-                          keyboardType: TextInputType.number,
-                          textInputAction: TextInputAction.done,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                            LengthLimitingTextInputFormatter(2),
-                          ],
-                          decoration: const InputDecoration(
-                            hintText: '?',
-                            isDense: true,
-                            // Рамката и без това добавя по 4 px; повече реже числото.
-                            contentPadding: EdgeInsets.symmetric(vertical: 8),
-                          ),
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                          // Маркира старото число, за да се презапише.
-                          onTap: () => _hcpController.selection = TextSelection(
-                            baseOffset: 0,
-                            extentOffset: _hcpController.text.length,
-                          ),
-                          onChanged: (text) {
-                            final value = int.tryParse(text);
-                            setState(
-                              () => _hcp = value != null && value <= 40
-                                  ? value
-                                  : null,
-                            );
-                          },
-                        ),
-                      ),
-                      IconButton.filledTonal(
-                        icon: const Icon(Icons.add),
-                        onPressed: _hcp == 40 ? null : () => _changeHcp(1),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ],
         ),
       ),
     );

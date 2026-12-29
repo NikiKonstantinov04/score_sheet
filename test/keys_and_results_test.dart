@@ -49,6 +49,7 @@ void main() {
     await openNewGame(tester);
     await press(tester, LogicalKeyboardKey.digit4);
     await click(tester, find.text('♠'));
+    await click(tester, find.text('N'));
     expect(find.textContaining('4♠ от Север, 10 взятки'), findsOneWidget);
 
     // Без HCP Enter не записва, а праща в полето.
@@ -62,7 +63,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // След клик извън полето цифрите пак са за нивото.
-    await click(tester, find.text('Резултат'));
+    await click(tester, find.text('Взятки'));
     await tester.sendKeyEvent(LogicalKeyboardKey.numpad3, character: '3');
     await tester.pumpAndSettle();
     expect(find.textContaining('3♠ от Север'), findsOneWidget);
@@ -81,6 +82,7 @@ void main() {
   testWidgets('Клавиши: Enter натиска бутона, избран с Tab', (tester) async {
     await openNewGame(tester);
     await click(tester, find.text('♠'));
+    await click(tester, find.text('N'));
     await tester.enterText(find.byType(TextField), '20');
     Focus.of(tester.element(find.text('Контра'))).requestFocus();
     await tester.pumpAndSettle();
@@ -91,6 +93,7 @@ void main() {
 
   testWidgets('Клавиши: Esc връща и пита при промени', (tester) async {
     await openNewGame(tester);
+    await click(tester, find.text('Още'));
     await click(tester, find.text('Анонси'));
     await press(tester, LogicalKeyboardKey.digit1);
     await click(tester, find.text('♠'));
@@ -185,4 +188,56 @@ void main() {
       }
     }
   });
+
+  for (final kare in [true, false]) {
+    testWidgets('Резултати на телефон: IMP и подробности (каре: $kare)', (
+      tester,
+    ) async {
+      setSize(tester, const Size(360, 740));
+      Game played(int board, int tricks) => Game(
+        board: Board.auto(board),
+        contract: Contract(level: 7, suit: Suit.noTrump, redoubled: true),
+        declarer: Direction.west,
+        tricksWon: tricks,
+        hcp: 20,
+      );
+      final table1 = Match(initialGames: [played(1, 0), played(2, 13)]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ResultsScreen(
+            mode: kare ? MatchMode.singleTable : MatchMode.teamMatch,
+            singleMatch: table1,
+            table1: table1,
+            table2: Match(
+              initialGames: [Game.passedOut(board: Board.auto(1), hcp: 20)],
+            ),
+          ),
+        ),
+      );
+      Finder inRow(int board, String text) => find.descendant(
+        of: find.byKey(ValueKey('result_$board')),
+        matching: find.textContaining(text, findRichText: true),
+      );
+      expect(tester.takeException(), isNull);
+      // 7NT XX без 13: 7000 точки = 24 IMP.
+      expect(inRow(1, '+24'), findsOneWidget);
+      expect(inRow(1, '-13'), findsOneWidget);
+      if (!kare) expect(inRow(2, '--'), findsNWidgets(2)); // IMP и маса 2
+
+      expect(inRow(1, 'Зона'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('result_1')));
+      await tester.pump();
+      expect(inRow(1, 'Зона: Никой'), findsOneWidget);
+      expect(
+        inRow(1, kare ? 'Точки NS: +7000' : 'NS маса 1: +7000'),
+        findsOneWidget,
+      );
+      expect(inRow(2, 'Зона'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const ValueKey('result_1')));
+      await tester.pump();
+      expect(inRow(1, 'Зона'), findsNothing);
+    });
+  }
 }

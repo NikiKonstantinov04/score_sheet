@@ -589,7 +589,7 @@ void main() {
       expect(find.byType(DealDiagram), findsOneWidget);
 
       Future<void> pickBoard(int number) async {
-        await tester.tap(find.byIcon(Icons.edit_outlined).first);
+        await tester.tap(find.byKey(const ValueKey('board_picker')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         await tester.tap(find.text('$number').last);
@@ -695,6 +695,9 @@ void main() {
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.controller!.text, isEmpty);
       expect(find.byType(DealDiagram), findsNothing);
+      expect(find.text('анонси, атака, карти'), findsOneWidget);
+      await tester.tap(find.text('Още'));
+      await tester.pumpAndSettle();
       await tester.tap(find.textContaining('Картите ще се покажат'));
       await tester.pumpAndSettle();
       expect(find.byType(DealInputScreen), findsNothing);
@@ -706,7 +709,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(match.getGameByBoardNumber(2)!.hcp, deal3.nsHcp);
       expect(match.getGameByBoardNumber(2)!.deal, deal3);
-      await tester.tap(find.text('Hand').last);
+      await tester.tap(find.byTooltip('Hand').last);
       await tester.pump();
       await waitForAnalysis(tester);
       final diagram = tester.widget<DealDiagram>(find.byType(DealDiagram));
@@ -729,7 +732,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Hand')); // само един
+      await tester.tap(find.byTooltip('Hand')); // само един
       await tester.pump();
       await waitForAnalysis(tester);
       await tester.pumpAndSettle();
@@ -772,7 +775,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Hand'));
+      await tester.tap(find.byTooltip('Hand'));
       await tester.pump();
       await waitForAnalysis(tester);
       expect(find.byType(DealDiagram), findsOneWidget);
@@ -975,7 +978,7 @@ void main() {
         return tester.widget<PlayScreen>(find.byType(PlayScreen));
       }
 
-      await tester.tap(find.text('Hand'));
+      await tester.tap(find.byTooltip('Hand'));
       await tester.pump();
       await waitForAnalysis(tester);
       final play = await openPlay();
@@ -996,7 +999,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> edit(String option) async {
-        await tester.tap(find.byType(ListTile));
+        await tester.tap(find.byKey(const Key('game_1')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         await waitForAnalysis(tester);
@@ -1075,6 +1078,11 @@ void main() {
     Future<void> open(WidgetTester tester, ResultsScreen screen) async {
       setSize(tester, const Size(500, 1200));
       await tester.pumpWidget(MaterialApp(home: screen));
+      final tab = find.text('Анализ');
+      if (tab.evaluate().isEmpty) return; // без карти няма раздели
+      await tester.tap(tab);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       for (var i = 0; i < 100; i++) {
         await tester.pump();
         if (find.textContaining('Изчислени').evaluate().isEmpty) return;
@@ -1098,7 +1106,6 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Анализ на мача'), findsOneWidget);
       expect(find.text('7 / 8 (-1)', findRichText: true), findsOneWidget);
       expect(find.text('-110'), findsOneWidget);
       final analysis = tester.widget<MatchAnalysis>(find.byType(MatchAnalysis));
@@ -1180,16 +1187,13 @@ void main() {
           );
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('board_1')),
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byType(ResultsScreen),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
+      // Отворен ред, за да се провери, че се помни при смяна на раздела.
+      await tester.tap(find.byKey(const ValueKey('result_3')));
+      await tester.pump();
+      expect(find.byType(MatchAnalysis), findsNothing);
+      await tester.tap(find.text('Анализ'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       await waitForAnalysis(tester);
 
       DealDiagram diagram() => tester.widget(find.byType(DealDiagram));
@@ -1238,6 +1242,12 @@ void main() {
       final top = tester.getTopLeft(find.byType(DealDiagram)).dy;
       expect(top, inInclusiveRange(0, 740));
       expect(tester.takeException(), isNull);
+
+      // Отвореният ред и избраният борд се помнят при смяна на раздела.
+      await tap(find.text('По бордове'));
+      expect(find.textContaining('NS маса 1', findRichText: true), findsOne);
+      await tap(find.text('Анализ'));
+      expect(diagram().board.number, 8);
     });
 
     testWidgets('без карти няма анализ', (tester) async {
@@ -1249,6 +1259,7 @@ void main() {
         ),
       );
       expect(find.byType(MatchAnalysis), findsNothing);
+      expect(find.byType(TabBar), findsNothing);
     });
   });
 }

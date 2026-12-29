@@ -89,8 +89,6 @@ class _MatchAnalysisState extends State<MatchAnalysis>
     );
   }
 
-  static String _signed(int value) => value > 0 ? '+$value' : '$value';
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -101,23 +99,6 @@ class _MatchAnalysisState extends State<MatchAnalysis>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.insights_outlined,
-              size: 20,
-              color: theme.colorScheme.primary,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Анализ на мача',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
         Text(
           _results.length < _numbers.length
               ? 'Изчислени ${_results.length} от ${_numbers.length} борда…'
@@ -326,7 +307,7 @@ class _MatchAnalysisState extends State<MatchAnalysis>
     final pending = Text(_results.containsKey(number) ? '--' : '…');
 
     Widget signed(int value) => Text(
-      _signed(value),
+      signedText(value),
       style: bold.copyWith(color: signColor(context, value)),
     );
 
@@ -359,7 +340,7 @@ class _MatchAnalysisState extends State<MatchAnalysis>
               ? pending
               : _buildTricks(game, result),
         ),
-        DataCell(result == null ? pending : Text(_signed(result.parScore))),
+        DataCell(result == null ? pending : Text(signedText(result.parScore))),
       ],
     );
   }
@@ -373,7 +354,7 @@ class _MatchAnalysisState extends State<MatchAnalysis>
         children: [
           if (difference != 0)
             TextSpan(
-              text: ' (${_signed(difference)})',
+              text: ' (${signedText(difference)})',
               style: TextStyle(
                 color: signColor(context, difference),
                 fontWeight: FontWeight.bold,

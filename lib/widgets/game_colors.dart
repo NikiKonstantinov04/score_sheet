@@ -13,6 +13,9 @@ Color negativeColor(BuildContext context) => _shade(context, Colors.red);
 
 Color redoubleColor(BuildContext context) => _shade(context, Colors.blue);
 
+/// Число със знак: +4, -4, 0.
+String signedText(int value) => value > 0 ? '+$value' : '$value';
+
 /// Цвят според знака; null при 0.
 Color? signColor(BuildContext context, int value) => value > 0
     ? positiveColor(context)

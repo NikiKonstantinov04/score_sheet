@@ -9,6 +9,7 @@ import '../scoring/scoring.dart';
 import '../services/pbn.dart';
 import '../services/pbn_file.dart';
 import '../services/storage_service.dart';
+import '../widgets/contract_text.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/missing_boards.dart';
@@ -403,19 +404,6 @@ class _MatchScreenState extends State<MatchScreen> {
         ],
       ),
     );
-  }
-
-  String _getDeclarerLetter(Direction declarer) {
-    switch (declarer) {
-      case Direction.north:
-        return 'N';
-      case Direction.east:
-        return 'E';
-      case Direction.south:
-        return 'S';
-      case Direction.west:
-        return 'W';
-    }
   }
 
   Future<void> _autoSave() async {
@@ -1347,6 +1335,10 @@ class _MatchScreenState extends State<MatchScreen> {
 
     final isKare = widget.mode == MatchMode.singleTable;
     final kareScoring = isKare ? MatchScoring.single(currentMatch) : null;
+    // Мястото за иконката е запазено на всички редове, за да са подравнени.
+    final anyDeal = currentMatch.games.any(
+      (game) => _knownDeal(game.board.number) != null,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) => ListView.builder(
@@ -1358,27 +1350,6 @@ class _MatchScreenState extends State<MatchScreen> {
         itemCount: currentMatch.games.length,
         itemBuilder: (context, index) {
           final game = currentMatch.games[index];
-          final declarerIsNS =
-              game.declarer == Direction.north ||
-              game.declarer == Direction.south;
-          final nsScore = declarerIsNS ? game.score : -game.score;
-          // В каре решава IMP спрямо задължението, а не точките.
-          final displayScore = isKare
-              ? kareScoring!.getBoardImps(
-                  game.board.number,
-                  perspectiveNS: true,
-                )
-              : nsScore;
-          final isPositive = displayScore >= 0;
-          final scoreLabel = isKare
-              ? '${isPositive ? "+$displayScore" : displayScore} IMP'
-              : 'NS ${isPositive ? "+$displayScore" : displayScore}';
-          final scoreColor = isPositive
-              ? positiveColor(context)
-              : negativeColor(context);
-          final contract = game.contract; // null при четири паса
-          final deal = _knownDeal(game.board.number);
-
           return Dismissible(
             key: Key('game_${game.board.number}'),
             direction: DismissDirection.endToStart,
@@ -1388,10 +1359,10 @@ class _MatchScreenState extends State<MatchScreen> {
             background: Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.only(right: 20),
-              margin: const EdgeInsets.symmetric(vertical: 4),
+              margin: const EdgeInsets.symmetric(vertical: 2),
               decoration: BoxDecoration(
                 color: theme.colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
                 Icons.delete_outline,
@@ -1399,136 +1370,129 @@ class _MatchScreenState extends State<MatchScreen> {
               ),
             ),
             onDismissed: (_) => _removeGame(game.board.number),
-            child: Card(
-              elevation: 0,
-              color: theme.colorScheme.surfaceContainerLowest,
-              margin: const EdgeInsets.symmetric(vertical: 4),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
-                ),
-                onTap: () => _editGame(game),
-                leading: CircleAvatar(
-                  radius: 20,
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  child: Text(
-                    '${game.board.number}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.onPrimaryContainer,
-                    ),
-                  ),
-                ),
-                title: Row(
-                  children: [
-                    if (contract == null)
-                      const Flexible(
-                        child: Text(
-                          'Всички пас',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                      )
-                    else ...[
-                      Text(
-                        '${contract.level}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                      Text(
-                        contract.suit.symbol,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 20,
-                          color: suitColor(context, contract.suit),
-                        ),
-                      ),
-                      if (contract.doubled)
-                        Text(
-                          ' X',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: negativeColor(context),
-                          ),
-                        ),
-                      if (contract.redoubled)
-                        Text(
-                          ' XX',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: redoubleColor(context),
-                          ),
-                        ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'от ${_getDeclarerLetter(game.declarer!)}',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${game.isPassedOut ? '' : 'Взети: ${game.tricksWon} взятки • '}'
-                      '${isKare ? 'NS ${nsScore >= 0 ? "+$nsScore" : nsScore} т. • ' : ''}'
-                      'Зона: ${game.board.zone.bgName}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    if (deal != null)
-                      OutlinedButton.icon(
-                        onPressed: () => _showHand(currentMatch, game, deal),
-                        icon: const Icon(Icons.style_outlined, size: 18),
-                        label: const Text('Hand'),
-                      ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scoreColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        scoreLabel,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                          color: scoreColor,
-                        ),
-                      ),
-                    ),
-                    if (!_isMobile)
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () =>
-                            _removeGameWithConfirmation(game.board.number),
-                        tooltip: 'Изтрий борд',
-                      ),
-                  ],
-                ),
-              ),
+            child: _buildGameRow(
+              theme,
+              currentMatch,
+              game,
+              kareScoring,
+              anyDeal,
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// Борд на един ред: номер, договор с резултата му (= / +1 / -2) и точки
+  /// или IMP за NS.
+  Widget _buildGameRow(
+    ThemeData theme,
+    Match match,
+    Game game,
+    MatchScoring? kareScoring,
+    bool anyDeal,
+  ) {
+    final number = game.board.number;
+    final deal = _knownDeal(number);
+    final muted = theme.colorScheme.onSurfaceVariant;
+
+    // В каре решава IMP спрямо задължението, а не точките.
+    final score =
+        kareScoring?.getBoardImps(number, perspectiveNS: true) ?? game.nsScore;
+
+    // Колоните са с еднаква ширина; дългото се смалява, вместо да се пренася.
+    Widget cell(double width, Alignment alignment, Widget child) => SizedBox(
+      width: width,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: alignment,
+        child: child,
+      ),
+    );
+
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerLowest,
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
+      ),
+      child: InkWell(
+        onTap: () => _editGame(game),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: EdgeInsets.only(
+            left: 8,
+            right: anyDeal || !_isMobile ? 0 : 12,
+          ),
+          child: Row(
+            children: [
+              cell(
+                28,
+                Alignment.center,
+                Text(
+                  '$number',
+                  style: theme.textTheme.titleMedium?.copyWith(color: muted),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: GameText(game, passText: 'Всички пас'),
+                ),
+              ),
+              if (kareScoring != null)
+                cell(
+                  56,
+                  Alignment.centerRight,
+                  Text(
+                    'NS ${signedText(game.nsScore)}',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              cell(
+                kareScoring != null ? 62 : 84,
+                Alignment.centerRight,
+                Text(
+                  kareScoring != null
+                      ? '${signedText(score)} IMP'
+                      : 'NS ${signedText(score)}',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: signColor(context, score),
+                  ),
+                ),
+              ),
+              if (anyDeal)
+                SizedBox.square(
+                  dimension: 48,
+                  child: deal == null
+                      ? null
+                      : IconButton(
+                          icon: Icon(
+                            Icons.style_outlined,
+                            size: 20,
+                            color: theme.colorScheme.primary,
+                          ),
+                          tooltip: 'Hand',
+                          onPressed: () => _showHand(match, game, deal),
+                        ),
+                ),
+              if (!_isMobile)
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => _removeGameWithConfirmation(number),
+                  tooltip: 'Изтрий борд',
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

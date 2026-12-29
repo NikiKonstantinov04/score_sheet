@@ -60,6 +60,7 @@ class _DealCardState extends State<DealCard>
     super.build(context);
     final theme = Theme.of(context);
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       color: theme.colorScheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(

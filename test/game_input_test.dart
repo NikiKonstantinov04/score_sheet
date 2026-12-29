@@ -50,11 +50,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openMore(WidgetTester tester) => tapText(tester, 'Още');
+
   Finder level(int n) => find.widgetWithText(ChoiceChip, '$n');
 
   testWidgets('HCP е задължително и се пише директно', (tester) async {
     final saved = await open(tester);
     await tapText(tester, '♠');
+    await tapText(tester, 'N');
     await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
     expect(find.text('Моля, въведете HCP на NS (0–40)'), findsOneWidget);
     expect(saved(), isNull);
@@ -74,6 +77,7 @@ void main() {
   testWidgets('Отборно: не иска HCP', (tester) async {
     final saved = await open(tester, kare: false);
     await tapText(tester, '♠');
+    await tapText(tester, 'N');
     await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
     expect(saved()!.hcp, isNull);
   });
@@ -81,6 +85,7 @@ void main() {
   testWidgets('Взятките следват договора, докато не са пипани', (tester) async {
     final saved = await open(tester, kare: false);
     await tapText(tester, '♠');
+    await tapText(tester, 'N');
     await tester.tap(level(4));
     await tester.pumpAndSettle();
     expect(find.textContaining('10 взятки'), findsOneWidget);
@@ -134,6 +139,7 @@ void main() {
     // Отваряне за редакция и избор на цвят прави отново договор.
     final again = await open(tester, existing: saved());
     await tapText(tester, '♠');
+    await tapText(tester, 'N');
     await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
     expect(again()!.isPassedOut, isFalse);
     expect(again()!.tricksWon, 7);
@@ -141,6 +147,7 @@ void main() {
 
   testWidgets('Четири паса в анонсите правят „Всички пас“', (tester) async {
     final saved = await open(tester, kare: false);
+    await openMore(tester);
     await tapText(tester, 'Анонси');
     for (var i = 0; i < 4; i++) {
       await tapText(tester, 'Pass');
@@ -151,13 +158,73 @@ void main() {
     expect(saved()!.bidding.length, 4);
   });
 
-  testWidgets('Формата се побира на телефон', (tester) async {
-    await open(tester, size: const Size(360, 740));
-    await tester.scrollUntilVisible(
-      find.text('HCP в NS'),
-      200,
-      scrollable: find.byType(Scrollable).first,
+  testWidgets('Декларантът е задължителен и няма избран по подразбиране', (
+    tester,
+  ) async {
+    final saved = await open(tester, kare: false);
+    await tapText(tester, '♠');
+    expect(find.text('1♠ – изберете декларант'), findsOneWidget);
+    expect(find.textContaining('NS +'), findsNothing);
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(find.text('Моля, изберете декларант'), findsOneWidget);
+    expect(saved(), isNull);
+
+    await tapText(tester, 'E');
+    // Повторно докосване не го маха.
+    await tapText(tester, 'E');
+    expect(find.text('1♠ от Изток, 7 взятки'), findsOneWidget);
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(saved()!.declarer, Direction.east);
+  });
+
+  testWidgets('„Още“ е затворено при нов борд и отворено, ако има данни', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(find.text('анонси, атака, карти'), findsOneWidget);
+    expect(find.text('Анонси'), findsNothing);
+    await openMore(tester);
+    expect(find.text('Анонси'), findsOneWidget);
+    expect(find.text('Първо изберете декларант'), findsOneWidget);
+    await openMore(tester);
+    expect(find.text('Анонси'), findsNothing);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open(
+      tester,
+      existing: Game(
+        board: Board.auto(1),
+        contract: Contract(level: 4, suit: Suit.spade),
+        declarer: Direction.south,
+        tricksWon: 10,
+        hcp: 25,
+        lead: Deal.cardIndex(Suit.heart, 11),
+      ),
     );
+    expect(find.text('въведени: атака'), findsOneWidget);
+    expect(find.text('♥K'), findsOneWidget);
+  });
+
+  testWidgets('Задължителното се вижда на телефон без скрол', (tester) async {
+    await open(tester, size: const Size(360, 740));
+    final bottom = tester.getTopLeft(find.byType(FilledButton).last).dy;
+    for (final text in ['Борд 1', 'Договор', 'Декларант', 'Взятки', 'Още']) {
+      final rect = tester.getRect(find.text(text));
+      expect(rect.top, isNonNegative, reason: text);
+      expect(rect.bottom, lessThan(bottom), reason: text);
+    }
+    expect(find.text('HCP в NS').hitTestable(), findsOneWidget);
+    expect(find.text('Още').hitTestable(), findsOneWidget);
+    // Всички нива и цветове са на по един ред.
+    expect({
+      for (var n = 1; n <= 7; n++) tester.getCenter(level(n)).dy,
+    }, hasLength(1));
+    expect({
+      for (final suit in Suit.values)
+        tester.getCenter(find.widgetWithText(ChoiceChip, suit.symbol)).dy,
+    }, hasLength(1));
     expect(tester.takeException(), isNull);
   });
 

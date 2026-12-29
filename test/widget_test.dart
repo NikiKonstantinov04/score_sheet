@@ -51,8 +51,8 @@ void main() {
 
     expect(find.text('Нова игра'), findsOneWidget);
     expect(find.text('Декларант'), findsOneWidget);
-    expect(find.text('Анонси'), findsOneWidget);
-    expect(find.text('DEALER'), findsOneWidget);
+    expect(find.text('Още'), findsOneWidget);
+    expect(find.text('Дилър: Север'), findsOneWidget);
     // Полето за HCP побира две удебелени цифри с размер 24 и курсора.
     expect(tester.getSize(find.byType(EditableText)).width, greaterThan(40));
     expect(tester.takeException(), isNull);
