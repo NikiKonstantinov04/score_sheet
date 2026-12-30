@@ -10,7 +10,9 @@ import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/play_screen.dart';
 import 'package:score_sheet/screens/play_setup_screen.dart';
 import 'package:score_sheet/services/double_dummy.dart';
+import 'package:score_sheet/widgets/contract_selector.dart';
 import 'package:score_sheet/widgets/deal_diagram.dart';
+import 'package:score_sheet/widgets/match_analysis.dart';
 import 'package:score_sheet/widgets/play_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -212,8 +214,8 @@ void main() {
       await tester.tap(find.byTooltip('Карти от PBN файл'));
       await settle(tester);
       expect(find.byKey(const ValueKey('board_3')), findsOneWidget);
-      // Оптималният договор се предлага веднага.
-      expect(find.textContaining(RegExp(r'^Разиграй \d')), findsOneWidget);
+      // Оптималният договор е попълнен и може да се играе веднага.
+      expect(find.textContaining(RegExp('^Разиграй')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('board_3')));
       await settle(tester);
       expect(tester.widget<DealDiagram>(find.byType(DealDiagram)).deal, other);
@@ -222,17 +224,25 @@ void main() {
       await tester.tap(previous);
       await settle(tester);
 
-      await tester.ensureVisible(find.text('Друг договор'));
+      // Договорът се избира направо на страницата.
+      Future<void> choose(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await choose(find.widgetWithText(ChoiceChip, '6'));
+      await choose(find.widgetWithText(ChoiceChip, 'NT'));
+      await choose(
+        find.descendant(
+          of: find.byType(DeclarerSelector),
+          matching: find.text('S'),
+        ),
+      );
+      await tester.ensureVisible(find.textContaining('Разиграй'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Друг договор'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, '6'));
-      await tester.tap(find.widgetWithText(ChoiceChip, 'NT'));
-      await tester.tap(find.text('S').last);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('СТАРТ'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('СТАРТ'));
+      await tester.tap(find.textContaining('Разиграй'));
       await settle(tester);
 
       String? text(String key) =>
@@ -496,6 +506,76 @@ void main() {
     expect(tricks('ns'), '${state.nsTricks}');
     expect(tricks('ew'), '${state.ewTricks}');
     expect(tester.takeException(), isNull);
+  });
+
+  group('Избор на договор', () {
+    LevelChips level(WidgetTester tester) =>
+        tester.widget(find.byType(LevelChips));
+    (int?, Suit?, Direction?) choice(WidgetTester tester) => (
+      level(tester).selected,
+      tester.widget<SuitChips>(find.byType(SuitChips)).selected,
+      tester.widget<DeclarerSelector>(find.byType(DeclarerSelector)).selected,
+    );
+
+    Future<void> open(WidgetTester tester, PlaySetupScreen screen) async {
+      tester.view.physicalSize = const Size(1366, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(home: screen));
+      await settle(tester);
+    }
+
+    testWidgets('изборът се вижда и преди картите', (tester) async {
+      await open(tester, const PlaySetupScreen());
+      expect(choice(tester), (null, null, null));
+      await tester.tap(find.widgetWithText(ChoiceChip, '♠'));
+      await tester.pumpAndSettle();
+      expect(choice(tester), (null, Suit.spade, null));
+      expect(find.text('Въведи картите'), findsOneWidget);
+    });
+
+    testWidgets('при отборно се попълва от избраната маса', (tester) async {
+      Game game(int number, int level, Suit suit, Direction declarer) => Game(
+        board: Board.auto(number),
+        contract: Contract(level: level, suit: suit),
+        declarer: declarer,
+        tricksWon: 6 + level,
+      );
+      final games = [
+        AnalysedGame(game(1, 6, Suit.noTrump, Direction.south), deal, table: 1),
+        AnalysedGame(game(1, 4, Suit.spade, Direction.east), deal, table: 2),
+        AnalysedGame(game(2, 3, Suit.heart, Direction.west), other, table: 1),
+      ];
+      final played = <AnalysedGame>[];
+      await open(tester, PlaySetupScreen(games: games, onPlay: played.add));
+      expect(choice(tester), (6, Suit.noTrump, Direction.south));
+      await tester.tap(find.text('Маса 2: 4♠ E'));
+      await tester.pumpAndSettle();
+      expect(choice(tester), (4, Suit.spade, Direction.east));
+      await tester.tap(find.text('Разиграй 4♠ от E'));
+      expect(played, [games[1]]);
+
+      // Друг договор се играе без запис към мача.
+      await tester.tap(find.widgetWithText(ChoiceChip, '5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Разиграй 5♠ от E'));
+      // В първия кадър новият екран още не се вижда.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+      expect(played, hasLength(1));
+      final play = tester.widget<PlayScreen>(find.byType(PlayScreen));
+      expect((play.contract.level, play.onSave), (5, null));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(choice(tester), (5, Suit.spade, Direction.east));
+
+      // Новият борд идва със своя договор.
+      await tester.tap(find.byKey(const ValueKey('board_2')));
+      await settle(tester);
+      expect(choice(tester), (3, Suit.heart, Direction.west));
+      expect(find.textContaining('Маса'), findsNothing);
+    });
   });
 
   group('Маса и анимации', () {

@@ -12,8 +12,6 @@ import '../widgets/missing_boards.dart';
 import 'deal_input_screen.dart';
 import 'play_screen.dart';
 
-typedef _Choice = ({Contract contract, Direction declarer});
-
 /// Бордовете за разиграване: менюто, диаграмата на избрания и договорът.
 /// Картите са въведени на ръка, от PBN файл или от мач ([games]).
 class PlaySetupScreen extends StatefulWidget {
@@ -46,12 +44,21 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
   DoubleDummy? _result;
   bool _failed = false;
 
-  /// Последно избраният друг договор, за да не се въвежда наново.
-  _Choice? _other;
+  // Попълнени са със записания или оптималния договор, докато не се сменят.
+  int? _level;
+  Suit? _suit;
+  Direction? _declarer;
+
+  /// Дали договорът е сменен на ръка; тогава анализът не го презаписва.
+  bool _chosen = false;
+
+  /// Записаната игра, от която е попълнен договорът.
+  AnalysedGame? _source;
 
   @override
   void initState() {
     super.initState();
+    _prefill();
     _analyse();
   }
 
@@ -72,16 +79,50 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
     setState(() {
       _result = result;
       _failed = result == null;
+      _prefill();
     });
   }
 
-  void _select(int number, Deal? deal) {
+  /// С [keep] ръчно избраният договор остава, защото картите са същите или са
+  /// само поправени.
+  void _select(int number, Deal? deal, {bool keep = false}) {
     setState(() {
       _direction = number < _board ? -1 : 1;
       _board = number;
       _deal = deal;
-      _other = null;
+      if (!keep) _chosen = false;
       _analyse();
+      _prefill();
+    });
+  }
+
+  /// Попълва записания договор на борда, а ако няма – оптималния.
+  void _prefill() {
+    if (_chosen) return;
+    if (_recorded.firstOrNull case final game?) return _use(game);
+    _source = null;
+    final par = _result?.parContracts.firstOrNull;
+    _level = par?.contract.level;
+    _suit = par?.contract.suit;
+    // Страната може да е и двойка: „NS“ се разиграва от Север.
+    _declarer = par == null
+        ? null
+        : Direction.values['NESW'.indexOf(par.side[0])];
+  }
+
+  void _use(AnalysedGame game) {
+    _source = game;
+    _level = game.game.contract!.level;
+    _suit = game.game.contract!.suit;
+    _declarer = game.game.declarer;
+  }
+
+  void _choose({int? level, Suit? suit, Direction? declarer}) {
+    setState(() {
+      _chosen = true;
+      _level = level ?? _level;
+      _suit = suit ?? _suit;
+      _declarer = declarer ?? _declarer;
     });
   }
 
@@ -98,7 +139,7 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
       ),
     );
     if (result == null || !mounted) return;
-    _select(_board, result.deal);
+    _select(_board, result.deal, keep: true);
   }
 
   Future<void> _importPbn() async {
@@ -119,39 +160,31 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
     }
   }
 
-  void _play(_Choice choice) {
+  bool _matches(AnalysedGame g) =>
+      g.game.contract!.level == _level &&
+      g.game.contract!.suit == _suit &&
+      g.game.declarer == _declarer;
+
+  /// Записаната игра с избрания договор; само нейното разиграване се записва.
+  AnalysedGame? get _matching {
+    final source = _source;
+    return source != null && _matches(source)
+        ? source
+        : _recorded.where(_matches).firstOrNull;
+  }
+
+  void _play() {
+    if (_matching case final game?) return widget.onPlay?.call(game);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => PlayScreen(
           deal: _deal!,
-          contract: choice.contract,
-          declarer: choice.declarer,
+          contract: Contract(level: _level!, suit: _suit!),
+          declarer: _declarer!,
           board: Board.auto(_board),
         ),
       ),
     );
-  }
-
-  /// Оптималният договор; null, докато се смята или ако всички пасуват.
-  _Choice? get _optimum {
-    final par = _result?.parContracts.firstOrNull;
-    if (par == null) return null;
-    // Страната може да е и двойка: „NS“ се разиграва от Север.
-    final declarer = Direction.values['NESW'.indexOf(par.side[0])];
-    return (contract: par.contract, declarer: declarer);
-  }
-
-  Future<void> _chooseContract() async {
-    final choice = await showModalBottomSheet<_Choice>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _ContractSheet(initial: _other ?? _optimum),
-    );
-    if (choice == null || !mounted) return;
-    _other = choice;
-    _play(choice);
   }
 
   /// Картите се въвеждат с десетки докосвания – да не се изгубят с „Назад“.
@@ -184,7 +217,7 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) => constraints.maxWidth >= 700
-                ? _buildWide()
+                ? _buildWide(low: constraints.maxHeight < 480)
                 : Column(
                     children: [
                       Expanded(
@@ -198,8 +231,8 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        child: _buildButtons(),
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                        child: _buildContract(compact: true),
                       ),
                     ],
                   ),
@@ -210,7 +243,8 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
   }
 
   /// Диаграмата е отляво, а менюто и договорът – отдясно.
-  Widget _buildWide() => Padding(
+  /// При хоризонтален телефон ([low]) се скролва само менюто.
+  Widget _buildWide({required bool low}) => Padding(
     padding: const EdgeInsets.all(16),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -227,13 +261,21 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 600),
-              child: ListView(
-                children: [
-                  _buildBoards(),
-                  const SizedBox(height: 16),
-                  _buildButtons(),
-                ],
-              ),
+              child: low
+                  ? Column(
+                      spacing: 8,
+                      children: [
+                        Expanded(child: ListView(children: [_buildBoards()])),
+                        _buildContract(compact: true),
+                      ],
+                    )
+                  : ListView(
+                      children: [
+                        _buildBoards(),
+                        const SizedBox(height: 16),
+                        _buildContract(compact: false),
+                      ],
+                    ),
             ),
           ),
         ),
@@ -261,23 +303,26 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
         IconButton.filledTonal(
           icon: const Icon(Icons.remove),
           tooltip: 'Предишен борд',
-          onPressed: _board > 1 ? () => _select(_board - 1, _deal) : null,
+          onPressed: _board > 1
+              ? () => _select(_board - 1, _deal, keep: true)
+              : null,
         ),
         const SizedBox(width: 8),
         IconButton.filledTonal(
           icon: const Icon(Icons.add),
           tooltip: 'Следващ борд',
           onPressed: _board < Board.maxNumber
-              ? () => _select(_board + 1, _deal)
+              ? () => _select(_board + 1, _deal, keep: true)
               : null,
         ),
       ],
     );
   }
 
+  /// Записаните игри на борда без тези с четири паса.
   List<AnalysedGame> get _recorded => [
     for (final g in widget.games)
-      if (g.game.board.number == _board) g,
+      if (g.game.board.number == _board && !g.game.isPassedOut) g,
   ];
 
   Widget _buildDeal() {
@@ -346,126 +391,88 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
     );
   }
 
-  static String _name(_Choice choice) {
-    final contract = choice.contract;
-    final risk = contract.redoubled
-        ? ' XX'
-        : contract.doubled
-        ? ' X'
-        : '';
-    return '${contract.level}${contract.suit.symbol}$risk от '
-        '${const ['N', 'E', 'S', 'W'][choice.declarer.index]}';
+  static const _letters = ['N', 'E', 'S', 'W'];
+
+  /// Договорът и декларантът са винаги на екрана. С [compact] декларантът и
+  /// бутонът са на един ред, за да остане място за диаграмата на телефон.
+  Widget _buildContract({required bool compact}) {
+    final recorded = _recorded;
+    final declarer = DeclarerSelector(
+      selected: _declarer,
+      onSelected: (d) => _choose(declarer: d),
+    );
+    final button = _buildButton(compact);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        // При отборно договорът се попълва от едната или другата маса.
+        if (recorded.length > 1)
+          ChipRow(
+            children: [
+              for (final g in recorded)
+                ChoiceChip(
+                  label: chipLabel(
+                    Text(
+                      'Маса ${g.table}: ${g.game.contract!.level}'
+                      '${g.game.contract!.suit.symbol} '
+                      '${_letters[g.game.declarer!.index]}',
+                    ),
+                  ),
+                  labelPadding: EdgeInsets.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  showCheckmark: false,
+                  selected: g == _matching,
+                  onSelected: (_) => setState(() {
+                    _chosen = true; // анализът да не върне другата маса
+                    _use(g);
+                  }),
+                ),
+            ],
+          ),
+        LevelChips(
+          selected: _level,
+          onSelected: (level) => _choose(level: level),
+        ),
+        // Повторно докосване не маха избраната боя.
+        SuitChips(
+          selected: _suit,
+          onSelected: (suit) => _choose(suit: suit),
+        ),
+        if (compact)
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(child: declarer),
+              Expanded(child: button),
+            ],
+          )
+        else ...[
+          declarer,
+          button,
+        ],
+      ],
+    );
   }
 
-  /// Разиграването започва с едно докосване: записаният договор от мача или
-  /// оптималният.
-  Widget _buildButtons() {
-    Widget main(String text, VoidCallback? onPressed) => FilledButton(
+  Widget _buildButton(bool compact) {
+    final waiting = _result == null && !_failed && !_chosen;
+    final ready = _level != null && _suit != null && _declarer != null;
+    final (text, onPressed) = _deal == null
+        ? ('Въведи картите', _editDeal)
+        : ready
+        ? (
+            compact
+                ? 'Разиграй'
+                : 'Разиграй $_level${_suit!.symbol} от '
+                      '${_letters[_declarer!.index]}',
+            _play,
+          )
+        : (waiting ? 'Изчислява се…' : 'Изберете договор', null);
+    return FilledButton(
       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       onPressed: onPressed,
       child: FittedBox(fit: BoxFit.scaleDown, child: Text(text)),
     );
-
-    if (_deal == null) return main('Въведи картите', _editDeal);
-
-    final recorded = [
-      for (final g in _recorded)
-        if (!g.game.isPassedOut) g,
-    ];
-    final optimum = _optimum;
-    return Column(
-      spacing: 8,
-      children: [
-        for (final g in recorded)
-          main(
-            '${g.table == null ? 'Разиграй' : 'Маса ${g.table}:'} '
-            '${_name((contract: g.game.contract!, declarer: g.game.declarer!))}',
-            () => widget.onPlay?.call(g),
-          ),
-        Row(
-          spacing: 8,
-          children: [
-            if (recorded.isEmpty && (optimum != null || _waiting))
-              Expanded(
-                flex: 3,
-                child: main(
-                  optimum == null
-                      ? 'Изчислява се…'
-                      : 'Разиграй ${_name(optimum)}',
-                  optimum == null ? null : () => _play(optimum),
-                ),
-              ),
-            Expanded(
-              flex: 2,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                ),
-                onPressed: _chooseContract,
-                child: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('Друг договор'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
   }
-
-  bool get _waiting => _result == null && !_failed;
-}
-
-/// Избор на договор и декларант; връща избора при „СТАРТ“.
-class _ContractSheet extends StatefulWidget {
-  final _Choice? initial;
-
-  const _ContractSheet({required this.initial});
-
-  @override
-  State<_ContractSheet> createState() => _ContractSheetState();
-}
-
-class _ContractSheetState extends State<_ContractSheet> {
-  late int _level = widget.initial?.contract.level ?? 1;
-  late Suit? _suit = widget.initial?.contract.suit;
-  late Direction _declarer = widget.initial?.declarer ?? Direction.south;
-
-  @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        LevelChips(
-          selected: _level,
-          onSelected: (level) => setState(() => _level = level),
-        ),
-        const SizedBox(height: 12),
-        SuitChips(
-          selected: _suit,
-          onSelected: (suit) => setState(() => _suit = suit),
-        ),
-        const SizedBox(height: 16),
-        const Text('Декларант'),
-        const SizedBox(height: 8),
-        DeclarerSelector(
-          selected: _declarer,
-          onSelected: (d) => setState(() => _declarer = d),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-          onPressed: _suit == null
-              ? null
-              : () => Navigator.pop(context, (
-                  contract: Contract(level: _level, suit: _suit!),
-                  declarer: _declarer,
-                )),
-          child: Text(_suit == null ? 'Изберете договор' : 'СТАРТ'),
-        ),
-      ],
-    ),
-  );
 }

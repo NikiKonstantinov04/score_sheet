@@ -17,6 +17,7 @@ import 'package:score_sheet/services/pbn.dart';
 import 'package:score_sheet/services/storage_service.dart';
 import 'package:score_sheet/services/theme_service.dart';
 import 'package:score_sheet/widgets/contract_text.dart';
+import 'package:score_sheet/widgets/contract_selector.dart';
 import 'package:score_sheet/widgets/deal_card.dart';
 import 'package:score_sheet/widgets/deal_diagram.dart';
 import 'package:score_sheet/widgets/match_analysis.dart';
@@ -1048,7 +1049,9 @@ void main() {
       expect(find.byKey(const ValueKey('board_8')), findsNothing);
 
       // Предлага се изиграният договор и разиграването се пази с борда.
-      await tester.tap(find.text('Разиграй 2♠ от W'));
+      LevelChips level() => tester.widget(find.byType(LevelChips));
+      expect(level().selected, 2);
+      await tester.tap(find.text('Разиграй'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       final play = tester.widget<PlayScreen>(find.byType(PlayScreen));
@@ -1064,8 +1067,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await waitForAnalysis(tester);
-      expect(find.text('Разиграй 2♠ от W'), findsNothing);
-      expect(find.text('Друг договор'), findsOneWidget);
+      expect(level().selected, isNotNull);
+      expect(find.text('Разиграй'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 6));
     });

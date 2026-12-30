@@ -18,8 +18,6 @@ void main() {
     expect(find.text('Bridge Scorer'), findsOneWidget);
     expect(find.text('Каре'), findsOneWidget);
     expect(find.text('Отборно'), findsOneWidget);
-    // Без запазени мачове няма какво да се продължи.
-    expect(find.text('Продължи последния мач'), findsNothing);
   });
 
   testWidgets('Темата се избира от менюто', (tester) async {

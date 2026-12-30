@@ -537,9 +537,7 @@ void main() {
     });
   });
 
-  testWidgets('Начален екран: последният мач и броят се обновяват', (
-    tester,
-  ) async {
+  testWidgets('Начален екран: броят на запазените се обновява', (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -547,12 +545,12 @@ void main() {
     await save(Match(initialGames: [game(1)]));
     await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
     await tester.pumpAndSettle();
-    expect(find.text('Каре • 1 борд'), findsOneWidget);
-    expect(find.text('+2'), findsOneWidget);
     expect(find.text('2'), findsOneWidget); // и повреденият се брои
 
-    // Борд, изтрит в мача, се вижда след връщане.
-    await tapText(tester, 'Продължи последния мач');
+    // Борд, изтрит в мача, се вижда в списъка след връщане.
+    await tapText(tester, 'Запазени мачове');
+    expect(find.text('+2'), findsOneWidget);
+    await tapText(tester, 'Стар');
     await tester.drag(find.byType(Dismissible), const Offset(-300, 0));
     await tester.pumpAndSettle();
     await tapText(tester, 'Изтрий');
@@ -560,18 +558,17 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Върни'), findsNothing);
-    expect(find.text('Каре • 0 борда'), findsOneWidget);
+    expect(find.textContaining('Каре • 0 борда'), findsOneWidget);
     expect(find.text('+2'), findsNothing);
 
-    // Изтриване от списъка маха картата.
-    await tapText(tester, 'Запазени мачове');
+    // Изтриване от списъка намалява броя.
     await tester.tap(find.byTooltip('Още действия').first);
     await tester.pumpAndSettle();
     await tapText(tester, 'Изтрий');
     await tapText(tester, 'Изтрий');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Продължи последния мач'), findsNothing);
+    expect(find.text('1'), findsOneWidget);
     expect(find.text('Върни'), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../scoring/scoring.dart';
 import '../services/storage_service.dart';
 import '../services/theme_service.dart';
-import '../widgets/game_colors.dart';
 import 'load_match_screen.dart';
 import 'match_screen.dart';
 import 'play_setup_screen.dart';
@@ -16,7 +15,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  List<SavedMatchInfo> _matches = const [];
+  int _savedCount = 0;
 
   @override
   void initState() {
@@ -27,10 +26,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _loadMatches() async {
     final matches = await StorageService.getAllSavedMatches();
     if (!mounted) return;
-    setState(() => _matches = matches);
+    setState(() => _savedCount = matches.length);
   }
 
-  /// Отваря екран и после обновява последния мач и броя на запазените.
+  /// Отваря екран и после обновява броя на запазените мачове.
   Future<void> _open(Widget screen) async {
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (context) => screen));
@@ -40,14 +39,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await _loadMatches();
   }
 
-  Future<void> _continue(SavedMatchInfo info) async {
-    await openSavedMatch(context, info);
-    await _loadMatches();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final last = _matches.where((info) => !info.isCorrupt).firstOrNull;
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -66,7 +59,6 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (last != null) _buildContinue(last),
                   _buildLabel('Нов мач'),
                   _buildTile(
                     icon: Icons.table_restaurant,
@@ -88,7 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _buildTile(
                     icon: Icons.folder_open,
                     title: 'Запазени мачове',
-                    count: _matches.length,
+                    count: _savedCount,
                     onTap: () => _open(const LoadMatchScreen()),
                   ),
                   _buildTile(
@@ -139,82 +131,6 @@ class _HomeScreenState extends State<HomeScreen> {
         text,
         style: theme.textTheme.titleSmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
-  /// Последно промененият мач с резултата му.
-  Widget _buildContinue(SavedMatchInfo info) {
-    final theme = Theme.of(context);
-    final foreground = theme.colorScheme.onPrimaryContainer;
-    final imps = info.imps;
-    return Card(
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.primaryContainer,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _continue(info),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Продължи последния мач',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: foreground,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      info.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: foreground,
-                      ),
-                    ),
-                    Text(
-                      savedMatchSummary(info),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: foreground,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (imps != null) ...[
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      signedText(imps),
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: foreground,
-                      ),
-                    ),
-                    Text(
-                      savedMatchSide(info),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: foreground,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right, color: foreground),
-            ],
-          ),
         ),
       ),
     );
