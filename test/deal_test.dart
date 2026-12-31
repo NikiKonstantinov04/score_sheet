@@ -16,6 +16,7 @@ import 'package:score_sheet/services/double_dummy.dart';
 import 'package:score_sheet/services/pbn.dart';
 import 'package:score_sheet/services/storage_service.dart';
 import 'package:score_sheet/services/theme_service.dart';
+import 'package:score_sheet/widgets/board_image.dart';
 import 'package:score_sheet/widgets/contract_text.dart';
 import 'package:score_sheet/widgets/contract_selector.dart';
 import 'package:score_sheet/widgets/deal_card.dart';
@@ -30,6 +31,7 @@ base class FakeFilePicker extends FilePickerPlatform {
 
   String? savedName;
   String? savedText;
+  Uint8List? savedBytes;
 
   @override
   Future<Uri?> saveFile({
@@ -47,7 +49,8 @@ base class FakeFilePicker extends FilePickerPlatform {
   }) async {
     if (text == null) return null;
     savedName = fileName;
-    savedText = utf8.decode(bytes);
+    savedBytes = bytes;
+    savedText = utf8.decode(bytes, allowMalformed: true);
     return Uri.parse('memory:saved.pbn');
   }
 
@@ -573,7 +576,7 @@ void main() {
     }
 
     String hcp(WidgetTester tester) =>
-        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text;
 
     testWidgets('друг борд: старото HCP не важи, новите карти са скрити', (
       tester,
@@ -603,10 +606,10 @@ void main() {
       await pickBoard(2);
       expect(hcp(tester), isEmpty);
       expect(find.byType(DealDiagram), findsNothing);
-      await tester.enterText(find.byType(TextField), '5');
+      await tester.enterText(find.byType(TextField).first, '5');
       await tester.pump();
       expect(find.textContaining('По картите'), findsNothing);
-      await tester.enterText(find.byType(TextField), '');
+      await tester.enterText(find.byType(TextField).first, '');
       // Борд 3 е без карти.
       await pickBoard(3);
       expect(hcp(tester), isEmpty);
@@ -629,7 +632,7 @@ void main() {
       );
       expect(hcp(tester), '22');
       expect(find.text('По картите: 19'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), '19');
+      await tester.enterText(find.byType(TextField).first, '19');
       await tester.pump();
       expect(find.text('По картите: 19'), findsNothing);
     });
@@ -696,7 +699,7 @@ void main() {
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.controller!.text, isEmpty);
       expect(find.byType(DealDiagram), findsNothing);
-      expect(find.text('анонси, атака, карти'), findsOneWidget);
+      expect(find.text('анонси, атака, карти, бележка'), findsOneWidget);
       await tester.tap(find.text('Още'));
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('Картите ще се покажат'));
@@ -761,6 +764,73 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(DealDiagram), findsNothing);
     });
+
+    for (final kareMode in [true, false]) {
+      testWidgets('борд като картинка (каре: $kareMode)', (tester) async {
+        setSize(tester, const Size(360, 740));
+        final picker = FakeFilePicker('');
+        FilePickerPlatform.instance = picker;
+        final noted = game(1, deal: deal1, hcp: 19).withNoteOf(
+          Game.passedOut(
+            board: Board.auto(1),
+            note: 'Лична бележка',
+            discuss: true,
+          ),
+        );
+        // Тъмната тема не бива да влиза в картинката.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: kareMode
+                ? kare(Match(initialGames: [noted]))
+                : MatchScreen(
+                    mode: MatchMode.teamMatch,
+                    existingTable1: Match(initialGames: [noted]),
+                    existingTable2: Match(
+                      initialGames: [Game.passedOut(board: Board.auto(1))],
+                    ),
+                  ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Hand'));
+        await tester.pump();
+        await waitForAnalysis(tester);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Сподели'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final image = find.byType(BoardImage);
+        Finder inImage(String text) => find.descendant(
+          of: image,
+          matching: find.text(text, findRichText: true),
+        );
+        expect(
+          Theme.of(tester.element(inImage('NS +50'))).brightness,
+          Brightness.light,
+        );
+        expect(inImage('Лична бележка'), findsNothing);
+        expect(inImage('Маса 1'), kareMode ? findsNothing : findsOneWidget);
+        expect(inImage('Всички пас'), kareMode ? findsNothing : findsOneWidget);
+        expect(
+          // Каре: EW са с 21 HCP и задължение 50, значи NS имат +100.
+          inImage(kareMode ? 'IMP NS: +3' : 'IMP отбор A: +2'),
+          findsOneWidget,
+        );
+
+        // Записът е истински PNG и затваря прегледа.
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Запази'));
+          await Future<void>.delayed(const Duration(seconds: 1));
+        });
+        await tester.pumpAndSettle();
+        expect(picker.savedName, 'Борд 1.png');
+        expect(picker.savedBytes!.sublist(1, 4), 'PNG'.codeUnits);
+        expect(image, findsNothing);
+        expect(find.byType(DealDiagram), findsOneWidget);
+      });
+    }
 
     testWidgets('„Hand“ при четири паса е без „Разиграй“', (tester) async {
       setSize(tester, const Size(360, 740));
@@ -1173,8 +1243,119 @@ void main() {
       );
       final analysis = tester.widget<MatchAnalysis>(find.byType(MatchAnalysis));
       expect(analysis.games.map((g) => g.table), [1, 2]);
-      expect(find.text('+4'), findsOneWidget);
-      expect(find.text('-4'), findsOneWidget);
+      // Договорът е колкото par, затова всичко е от играта. „+4“ е в IMP и
+      // „Игра“ на маса 1, „-4“ – на маса 2, а сборът за мача е 0.
+      expect(find.text('+4'), findsNWidgets(2));
+      expect(find.text('-4'), findsNWidgets(2));
+      for (final part in ['IMP (A)', 'Договор', 'Атака', 'Игра']) {
+        final total = tester.widget<Text>(find.byKey(ValueKey('total_$part')));
+        expect(total.data, '0', reason: part);
+      }
+    });
+
+    testWidgets('атаката е отделно от играта', (tester) async {
+      final leads = (await tester.runAsync(
+        () => analysePlay(
+          Play(
+            deal: deal1,
+            contract: Contract(level: 2, suit: Suit.spade),
+            declarer: Direction.west,
+          ),
+        ),
+      ))!;
+      final given = leads.indexOf(9); // възможните са 8
+      final base = game(1, deal: deal1, hcp: 19);
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.singleTable,
+          singleMatch: Match(
+            initialGames: [
+              Game(
+                board: base.board,
+                contract: base.contract!,
+                declarer: base.declarer!,
+                tricksWon: 7,
+                hcp: 19,
+                deal: deal1,
+                lead: given,
+              ),
+              Game.passedOut(board: Board.auto(3), hcp: 20, deal: deal3),
+            ],
+          ),
+        ),
+      );
+      String total(String part) =>
+          tester.widget<Text>(find.byKey(ValueKey('total_$part'))).data!;
+      for (var i = 0; i < 100 && total('Игра') == '…'; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      // 9 взятки са −140 за NS: 30 точки под par, т.е. −1; после +50 е +4.
+      expect(
+        find.text('${Deal.cardText(given)} -1', findRichText: true),
+        findsOneWidget,
+      );
+      expect(total('Атака'), '-1');
+      expect(total('Игра'), '+5');
+      expect(int.parse(total('IMP (NS)')), int.parse(total('Договор')) + 4);
+    });
+
+    testWidgets('грешките от разиграването отварят своя ход', (tester) async {
+      final contract = Contract(level: 2, suit: Suit.spade);
+      final start = Play(
+        deal: deal1,
+        contract: contract,
+        declarer: Direction.west,
+      );
+      final leads = (await tester.runAsync(() => analysePlay(start)))!;
+      final bad = leads.indexOf(9);
+      // Атаката подарява взятка, следващите карти са най-добрите.
+      final line = (await tester.runAsync(() async {
+        var play = start.play(bad);
+        while (play.cards.length < 6) {
+          final tricks = await analysePlay(play);
+          play = play.play(
+            play.legalCards.firstWhere(
+              (c) => givenTricks(play, tricks, c) == 0,
+            ),
+          );
+        }
+        return play.cards;
+      }))!;
+      final opened = <int?>[];
+      await open(
+        tester,
+        ResultsScreen(
+          mode: MatchMode.singleTable,
+          singleMatch: Match(
+            initialGames: [game(1, deal: deal1, hcp: 19).withPlay(line)],
+          ),
+          onPlay: (match, board, {position}) async => opened.add(position),
+        ),
+      );
+      for (
+        var i = 0;
+        i < 100 && find.textContaining('Проверени').evaluate().isNotEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      final mistake = find.text(
+        'Взятка 1: Север, ${Deal.cardText(bad)} подарява 1 взятка',
+        findRichText: true,
+      );
+      expect(mistake, findsOneWidget);
+      expect(find.textContaining('подарява', findRichText: true), findsOne);
+      await tester.ensureVisible(mistake);
+      await tester.tap(mistake);
+      expect(opened, [0]);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('„Разиграй“ за всяка маса с договор', (tester) async {
@@ -1192,7 +1373,8 @@ void main() {
           mode: MatchMode.teamMatch,
           table1: table1,
           table2: table2,
-          onPlay: (match, board) => opened.add((match, board)),
+          onPlay: (match, board, {position}) async =>
+              opened.add((match, board)),
         ),
       );
       Future<void> tap(Finder finder) async {

@@ -9,12 +9,14 @@ import '../scoring/scoring.dart';
 import '../services/pbn.dart';
 import '../services/pbn_file.dart';
 import '../services/storage_service.dart';
+import '../widgets/board_image.dart';
 import '../widgets/contract_text.dart';
 import '../widgets/deal_card.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/match_analysis.dart';
 import '../widgets/missing_boards.dart';
 import '../widgets/score_side.dart';
+import 'adjustments_screen.dart';
 import 'game_input_screen.dart';
 import 'play_screen.dart';
 import 'play_setup_screen.dart';
@@ -69,6 +71,7 @@ class MatchScreen extends StatefulWidget {
   final Match? existingSingleMatch;
   final Match? existingTable1;
   final Match? existingTable2;
+  final TeamAdjustments existingAdjustments;
   final String? savedMatchId;
   final String? savedMatchName;
 
@@ -78,6 +81,7 @@ class MatchScreen extends StatefulWidget {
     this.existingSingleMatch,
     this.existingTable1,
     this.existingTable2,
+    this.existingAdjustments = const TeamAdjustments(),
     this.savedMatchId,
     this.savedMatchName,
   });
@@ -90,7 +94,11 @@ class _MatchScreenState extends State<MatchScreen> {
   Match? _singleMatch;
   Match? _table1Match;
   Match? _table2Match;
+  late TeamAdjustments _adjustments = widget.existingAdjustments;
   int _selectedTable = 1;
+
+  /// Дали списъкът показва само бордовете „За обсъждане“.
+  bool _onlyDiscuss = false;
   String? _savedMatchId;
   String? _savedMatchName;
 
@@ -114,6 +122,12 @@ class _MatchScreenState extends State<MatchScreen> {
       _table2Match!.sortGames();
     }
   }
+
+  TeamMatch get _teamMatch => TeamMatch(
+    table1: _table1Match!,
+    table2: _table2Match!,
+    adjustments: _adjustments,
+  );
 
   Match? _getCurrentMatch() {
     if (widget.mode == MatchMode.singleTable) return _singleMatch;
@@ -172,7 +186,7 @@ class _MatchScreenState extends State<MatchScreen> {
         tables: {
           for (final table in const [1, 2])
             if (import.results[table] case final games?)
-              table - 1: games.map(_withKnownDeal),
+              table - 1: _withKnown(table - 1, games),
         },
         withoutHcp: const {},
       );
@@ -182,21 +196,22 @@ class _MatchScreenState extends State<MatchScreen> {
       return (tables: const {}, withoutHcp: const {});
     }
     final games = import.results[0] ?? const <int, Game>{};
-    final usable = {
+    final usable = _withKnown(0, {
       for (final MapEntry(:key, :value) in games.entries)
         if (value.hcp != null) key: value,
-    }.map(_withKnownDeal);
+    });
     return (
       tables: {if (usable.isNotEmpty) 0: usable},
       withoutHcp: {...games.keys}..removeAll(usable.keys),
     );
   }
 
-  /// Без карти във файла остават известните досега.
-  MapEntry<int, Game> _withKnownDeal(int number, Game game) => MapEntry(
-    number,
-    game.deal == null ? game.withDeal(_knownDeal(number)) : game,
-  );
+  /// Без карти във файла остават известните досега, а бележките са само тук.
+  Map<int, Game> _withKnown(int table, Map<int, Game> games) => {
+    for (final MapEntry(key: number, value: game) in games.entries)
+      number: (game.deal == null ? game.withDeal(_knownDeal(number)) : game)
+          .withNoteOf(_matches[table].getGameByBoardNumber(number)),
+  };
 
   /// Внася картите от PBN файл, и за още неизиграните бордове, а по избор и
   /// резултатите.
@@ -420,6 +435,7 @@ class _MatchScreenState extends State<MatchScreen> {
       singleMatch: widget.mode == MatchMode.singleTable ? currentMatch : null,
       table1: widget.mode == MatchMode.teamMatch ? _table1Match : null,
       table2: widget.mode == MatchMode.teamMatch ? _table2Match : null,
+      adjustments: _adjustments,
       name: _savedMatchName!,
     );
   }
@@ -583,6 +599,27 @@ class _MatchScreenState extends State<MatchScreen> {
     }
   }
 
+  /// Присъдени бордове и корекции във VP (само отборно).
+  Future<void> _editAdjustments() async {
+    _hideUndo();
+    await _ensureSaved();
+    if (!mounted || _savedMatchId == null) return;
+    final edited = await Navigator.of(context).push<TeamAdjustments>(
+      MaterialPageRoute(
+        builder: (context) => AdjustmentsScreen(initial: _adjustments),
+      ),
+    );
+    if (edited == null || !mounted) return;
+    final old = _adjustments;
+    setState(() => _adjustments = edited);
+    try {
+      await _autoSave();
+    } catch (e) {
+      if (mounted) setState(() => _adjustments = old);
+      _showMessage('Грешка при запис: $e');
+    }
+  }
+
   /// Менюто с изиграните бордове с карти. Картите на неизиграните остават
   /// скрити.
   void _playBoards() {
@@ -606,11 +643,11 @@ class _MatchScreenState extends State<MatchScreen> {
 
   /// Отваря разиграването на записан борд. Играта се взема от мача сега, а не
   /// от екрана отдолу, защото може вече да има ново записано разиграване.
-  void _openPlay(Match match, int boardNumber) {
+  Future<void> _openPlay(Match match, int boardNumber, {int? position}) async {
     final game = match.getGameByBoardNumber(boardNumber);
     final deal = _knownDeal(boardNumber);
     if (game == null || game.isPassedOut || deal == null) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => PlayScreen(
           deal: deal,
@@ -620,6 +657,7 @@ class _MatchScreenState extends State<MatchScreen> {
           bidding: game.bidding,
           lead: game.lead,
           saved: game.play,
+          position: position,
           onSave: (cards) => _savePlay(match, boardNumber, deal, cards),
         ),
       ),
@@ -664,6 +702,7 @@ class _MatchScreenState extends State<MatchScreen> {
           singleMatch: _singleMatch,
           table1: _table1Match,
           table2: _table2Match,
+          adjustments: _adjustments,
           onPlay: _openPlay,
         ),
       ),
@@ -691,6 +730,10 @@ class _MatchScreenState extends State<MatchScreen> {
           ),
         ),
         actions: [
+          TextButton(
+            onPressed: () => _shareBoard(game.board.number, deal),
+            child: const Text('Сподели'),
+          ),
           if (!game.isPassedOut)
             TextButton(
               // Прозорецът остава отдолу и се вижда пак след „Стоп“.
@@ -702,6 +745,35 @@ class _MatchScreenState extends State<MatchScreen> {
             child: const Text('Затвори'),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Преглед на борда като картинка; при отборно са и двете маси.
+  void _shareBoard(int number, Deal deal) {
+    final team = widget.mode == MatchMode.teamMatch;
+    final String? summary;
+    if (team) {
+      final match = _teamMatch;
+      summary = match.scoredBoards.contains(number)
+          ? 'IMP отбор A: ${signedText(match.getBoardImpsForTeamA(number))}'
+                '${_adjustments.imps.containsKey(number) ? ' (служебен)' : ''}'
+          : null;
+    } else {
+      final imps = MatchScoring.single(_singleMatch!)
+          .getBoardImps(number, perspectiveNS: true);
+      summary = 'IMP NS: ${signedText(imps)}';
+    }
+    showDialog<void>(
+      context: context,
+      builder: (context) => BoardImageDialog(
+        deal: deal,
+        games: [
+          for (final (index, match) in _matches.indexed)
+            if (match.getGameByBoardNumber(number) case final game?)
+              (table: team ? index + 1 : null, game: game),
+        ],
+        summary: summary,
       ),
     );
   }
@@ -1018,6 +1090,14 @@ class _MatchScreenState extends State<MatchScreen> {
       ...targetMatch.importedDeals,
       for (final game in targetMatch.games) game.board.number: ?game.deal,
     });
+    // И бележките не са в кода.
+    for (final game in payload.match.games) {
+      final number = game.board.number;
+      payload.match.replaceGame(
+        number,
+        game.withNoteOf(targetMatch.getGameByBoardNumber(number)),
+      );
+    }
     if (!await _replaceTable(targetTable, payload.match)) return;
     _showUndo(
       isKare
@@ -1118,7 +1198,8 @@ class _MatchScreenState extends State<MatchScreen> {
     if (isKare) {
       message = _singleMatch!.games.isEmpty ? 'Все още няма игри' : null;
     } else {
-      message = _table1Match!.games.isEmpty || _table2Match!.games.isEmpty
+      final empty = _table1Match!.games.isEmpty || _table2Match!.games.isEmpty;
+      message = empty && _adjustments.imps.isEmpty
           ? 'Въведете игри и на двете маси'
           : null;
     }
@@ -1131,9 +1212,7 @@ class _MatchScreenState extends State<MatchScreen> {
       );
     }
 
-    final team = isKare
-        ? null
-        : TeamMatch(table1: _table1Match!, table2: _table2Match!);
+    final team = isKare ? null : _teamMatch;
     final imps =
         team?.getTotalImpsForTeamA() ??
         MatchScoring.single(_singleMatch!).getTotalImps(perspectiveNS: true);
@@ -1193,6 +1272,7 @@ class _MatchScreenState extends State<MatchScreen> {
               if (value == 'clear') _clearAllGames();
               if (value == 'pbn') _importPbn();
               if (value == 'pbn_export') _exportPbn();
+              if (value == 'adjustments') _editAdjustments();
             },
             itemBuilder: (context) => [
               const PopupMenuItem(
@@ -1225,6 +1305,17 @@ class _MatchScreenState extends State<MatchScreen> {
                   ],
                 ),
               ),
+              if (widget.mode == MatchMode.teamMatch)
+                const PopupMenuItem(
+                  value: 'adjustments',
+                  child: Row(
+                    children: [
+                      Icon(Icons.gavel_outlined),
+                      SizedBox(width: 8),
+                      Flexible(child: Text('Служебни резултати')),
+                    ],
+                  ),
+                ),
               const PopupMenuItem(
                 value: 'clear',
                 child: Row(
@@ -1369,6 +1460,13 @@ class _MatchScreenState extends State<MatchScreen> {
       );
     }
 
+    final discussCount = currentMatch.games.where((g) => g.discuss).length;
+    // Без отбелязани бордове няма филтър и се виждат всички.
+    final games = _onlyDiscuss && discussCount > 0
+        ? currentMatch.games.where((g) => g.discuss).toList()
+        : currentMatch.games;
+    final header = discussCount > 0 ? 1 : 0;
+
     final isKare = widget.mode == MatchMode.singleTable;
     final kareScoring = isKare ? MatchScoring.single(currentMatch) : null;
     // Мястото за иконката е запазено на всички редове, за да са подравнени.
@@ -1383,9 +1481,19 @@ class _MatchScreenState extends State<MatchScreen> {
           horizontal: max(16, (constraints.maxWidth - 800) / 2),
           vertical: 8,
         ),
-        itemCount: currentMatch.games.length,
+        itemCount: games.length + header,
         itemBuilder: (context, index) {
-          final game = currentMatch.games[index];
+          if (index < header) {
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: FilterChip(
+                label: Text('За обсъждане ($discussCount)'),
+                selected: _onlyDiscuss,
+                onSelected: (value) => setState(() => _onlyDiscuss = value),
+              ),
+            );
+          }
+          final game = games[index - header];
           return Dismissible(
             key: Key('game_${game.board.number}'),
             direction: DismissDirection.endToStart,
@@ -1478,7 +1586,27 @@ class _MatchScreenState extends State<MatchScreen> {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: GameText(game, passText: 'Всички пас'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 6,
+                    children: [
+                      GameText(game, passText: 'Всички пас'),
+                      if (game.discuss)
+                        Icon(
+                          Icons.flag,
+                          size: 18,
+                          color: theme.colorScheme.tertiary,
+                          semanticLabel: 'За обсъждане',
+                        ),
+                      if (game.note.isNotEmpty)
+                        Icon(
+                          Icons.sticky_note_2_outlined,
+                          size: 18,
+                          color: muted,
+                          semanticLabel: 'Има бележка',
+                        ),
+                    ],
+                  ),
                 ),
               ),
               if (kareScoring != null)

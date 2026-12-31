@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/match.dart';
+import '../models/models.dart';
 import '../scoring/scoring.dart';
 
 /// Запазен мач накратко – за списъка и началния екран.
@@ -51,10 +51,12 @@ class SavedMatchInfo {
         final team = TeamMatch(
           table1: match('table1'),
           table2: match('table2'),
+          adjustments: TeamAdjustments.fromJson(
+            data['adjustments'] as Map<String, dynamic>?,
+          ),
         );
-        final common = team.table1.gameCount - team.missingOnTable2.length;
-        if (common > 0) imps = team.getTotalImpsForTeamA();
-        boards = team.table1.gameCount + team.missingOnTable1.length;
+        if (team.scoredBoards.isNotEmpty) imps = team.getTotalImpsForTeamA();
+        boards = team.allBoards.length;
       }
     } catch (_) {
       // Името и датата се виждат, но мачът е отбелязан като повреден.
@@ -83,6 +85,7 @@ class StorageService {
     required Match? table1,
     required Match? table2,
     required String name,
+    TeamAdjustments adjustments = const TeamAdjustments(),
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveId = id ?? DateTime.now().millisecondsSinceEpoch.toString();
@@ -93,6 +96,7 @@ class StorageService {
       if (singleMatch != null) 'singleMatch': singleMatch.toJson(),
       if (table1 != null) 'table1': table1.toJson(),
       if (table2 != null) 'table2': table2.toJson(),
+      if (!adjustments.isEmpty) 'adjustments': adjustments.toJson(),
     };
 
     final entry = {

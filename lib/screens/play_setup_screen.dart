@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -9,6 +11,7 @@ import '../widgets/deal_diagram.dart';
 import '../widgets/discard_guard.dart';
 import '../widgets/match_analysis.dart';
 import '../widgets/missing_boards.dart';
+import '../widgets/table_layout.dart';
 import 'deal_input_screen.dart';
 import 'play_screen.dart';
 
@@ -216,8 +219,10 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
         dirty: _enteredByHand,
         child: SafeArea(
           child: LayoutBuilder(
-            builder: (context, constraints) => constraints.maxWidth >= 700
-                ? _buildWide(low: constraints.maxHeight < 480)
+            builder: (context, constraints) => TableLayout.fits(constraints)
+                ? _buildColumns()
+                : constraints.maxWidth >= 700
+                ? _buildWide(constraints)
                 : Column(
                     children: [
                       Expanded(
@@ -242,23 +247,39 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
     );
   }
 
+  /// Диаграмата е в средата, отляво е менюто, отдясно – договорът.
+  Widget _buildColumns() => Padding(
+    padding: const EdgeInsets.all(12),
+    child: TableLayout(
+      left: ListView(children: [_buildBoards()]),
+      table: SizedBox(width: 440, child: _buildDeal()),
+      right: ListView(children: [_buildContract(compact: false)]),
+    ),
+  );
+
   /// Диаграмата е отляво, а менюто и договорът – отдясно.
-  /// При хоризонтален телефон ([low]) се скролва само менюто.
-  Widget _buildWide({required bool low}) => Padding(
-    padding: const EdgeInsets.all(16),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 24,
-      children: [
-        Expanded(
-          child: FittedBox(
-            alignment: Alignment.topCenter,
-            child: SizedBox(width: 440, child: _buildDeal()),
+  /// При хоризонтален телефон се скролва само менюто.
+  Widget _buildWide(BoxConstraints constraints) {
+    final low = constraints.maxHeight < 480;
+    final half = (constraints.maxWidth - 2 * 16 - 24) / 2;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 24,
+        children: [
+          SizedBox(
+            // Диаграмата е почти квадратна, а поканата за карти е ниска.
+            width: _deal == null
+                ? half
+                : min(half, constraints.maxHeight - 2 * 16),
+            child: FittedBox(
+              alignment: Alignment.topCenter,
+              child: SizedBox(width: 440, child: _buildDeal()),
+            ),
           ),
-        ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topLeft,
+          Flexible(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 600),
               child: low
@@ -278,10 +299,10 @@ class _PlaySetupScreenState extends State<PlaySetupScreen> {
                     ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   /// Менюто с бордовете, а без файл – само номерът на въведения борд.
   Widget _buildBoards() {

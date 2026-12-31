@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:score_sheet/models/adjustments.dart';
 import 'package:score_sheet/models/bid.dart';
 import 'package:score_sheet/models/match.dart';
 import 'package:score_sheet/models/board.dart';
@@ -9,6 +10,7 @@ import 'package:score_sheet/models/deal.dart';
 import 'package:score_sheet/models/enums.dart';
 import 'package:score_sheet/models/game.dart';
 import 'package:score_sheet/models/play.dart';
+import 'package:score_sheet/scoring/breakdown.dart';
 import 'package:score_sheet/scoring/scoring.dart';
 import 'package:score_sheet/scoring/kare.dart';
 import 'package:score_sheet/services/pbn.dart';
@@ -778,6 +780,151 @@ void main() {
     });
   });
 
+  group('Бележка и „За обсъждане“', () {
+    final played = Game(
+      board: Board.auto(1),
+      contract: Contract(level: 4, suit: Suit.spade),
+      declarer: Direction.west,
+      tricksWon: 10,
+      deal: Deal.tryParse(_pbn),
+      note: 'Защо не 3NT?',
+      discuss: true,
+    );
+    final passed = Game.passedOut(
+      board: Board.auto(2),
+      note: 'Отваряне с 11?',
+      discuss: true,
+    );
+
+    test('запис и четене; старите записи са без тях', () {
+      for (final game in [played, passed]) {
+        final read = Game.fromJson(
+          jsonDecode(jsonEncode(game.toJson())) as Map<String, dynamic>,
+        );
+        expect((read.note, read.discuss), (game.note, true));
+        final old = game.toJson()
+          ..remove('note')
+          ..remove('discuss');
+        expect(Game.fromJson(old).note, '');
+        expect(Game.fromJson(old).discuss, isFalse);
+      }
+    });
+
+    test('остават при други карти и разиграване', () {
+      for (final game in [
+        played.withDeal(null),
+        played.withPlay(const []),
+        passed.withDeal(Deal.tryParse(_pbn)),
+      ]) {
+        expect(game.note, isNotEmpty);
+        expect(game.discuss, isTrue);
+      }
+    });
+
+    test('withNoteOf сменя само бележката', () {
+      final other = Game.passedOut(board: Board.auto(1)).withNoteOf(played);
+      expect((other.note, other.discuss), (played.note, true));
+      expect(other.isPassedOut, isTrue);
+      expect(played.withNoteOf(null).note, played.note);
+    });
+
+    test('не влизат в QR и PBN', () {
+      final match = Match(initialGames: [played]);
+      final code = QrPayload(tableNumber: 1, match: match).encode();
+      final game = QrPayload.decode(code)!.match.games.single;
+      expect((game.note, game.discuss), ('', false));
+      expect(buildPbn([match]), isNot(contains('3NT?')));
+      final json = jsonEncode({'tableNumber': 1, 'match': match.toJson()});
+      expect(QrPayload.decode(json)!.match.games.single.note, '');
+    });
+  });
+
+  group('Служебни резултати', () {
+    Game part(int board, int tricks) => Game(
+      board: Board.auto(board),
+      contract: Contract(level: 2, suit: Suit.spade),
+      declarer: Direction.north,
+      tricksWon: tricks,
+    );
+    // Борд 1 е +110 срещу −50, т.е. 4 IMP за A; борд 2 е само на маса 1.
+    TeamMatch match(TeamAdjustments adjustments) => TeamMatch(
+      table1: Match(initialGames: [part(1, 8), part(2, 8)]),
+      table2: Match(initialGames: [part(1, 7)]),
+      adjustments: adjustments,
+    );
+
+    test('без промени резултатът е както досега', () {
+      final team = match(const TeamAdjustments());
+      expect(team.getTotalImpsForTeamA(), 4);
+      expect(team.missingOnTable2, {2});
+      expect(team.scoredBoards, {1});
+      expect(team.victoryPointsByTeam!.teamA, victoryPoints(4, 1));
+    });
+
+    test('присъденото замества изиграното и липсващия борд', () {
+      final team = match(const TeamAdjustments(imps: {1: -3, 2: 3, 7: 2}));
+      expect(team.getBoardImpsForTeamA(1), -3);
+      expect(team.getTotalImpsForTeamA(), 2);
+      expect(team.getTotalImpsForTeamB(), -2);
+      expect(team.missingOnTable2, isEmpty);
+      expect(team.allBoards, {1, 2, 7});
+      expect(team.victoryPointsByTeam!.teamA, victoryPoints(2, 3));
+    });
+
+    test('корекцията във VP е само за своя отбор', () {
+      final before = match(const TeamAdjustments()).victoryPointsByTeam!;
+      final after = match(const TeamAdjustments(vpA: -0.5))
+          .victoryPointsByTeam!;
+      expect(after.teamA, closeTo(before.teamA - 0.5, 1e-9));
+      expect(after.teamB, before.teamB);
+    });
+
+    test('без борд с IMP няма VP, дори с корекция', () {
+      final team = TeamMatch(
+        table1: Match(),
+        table2: Match(),
+        adjustments: const TeamAdjustments(vpB: -1),
+      );
+      expect(team.victoryPointsByTeam, isNull);
+    });
+
+    test('запис и четене; старите записи са без тях', () {
+      expect(TeamAdjustments.fromJson(null).isEmpty, isTrue);
+      expect(const TeamAdjustments().toJson(), isEmpty);
+      const saved = TeamAdjustments(imps: {5: -24, 999: 0}, vpA: 1, vpB: -0.25);
+      final read = TeamAdjustments.fromJson(
+        jsonDecode(jsonEncode(saved)) as Map<String, dynamic>,
+      );
+      expect(read.imps, saved.imps);
+      expect((read.vpA, read.vpB), (1, -0.25));
+    });
+
+    test('невъзможните стойности са грешка', () {
+      for (final json in <Map<String, dynamic>>[
+        {
+          'imps': {'5': 25},
+        },
+        {
+          'imps': {'0': 3},
+        },
+        {
+          'imps': {'1000': 3},
+        },
+        {
+          'imps': {'x': 3},
+        },
+        {'vpA': 20.5},
+        {'vpB': double.nan},
+      ]) {
+        expect(
+          () => TeamAdjustments.fromJson(json),
+          throwsFormatException,
+          reason: '$json',
+        );
+      }
+    });
+  });
+
   group('Атака', () {
     Game game({int? lead}) => Game(
       board: Board.auto(1),
@@ -803,6 +950,57 @@ void main() {
       for (final bad in [null, -1, 52, 'K', 1.5]) {
         expect(Game.fromJson({...json, 'lead': bad}).lead, isNull);
       }
+    });
+  });
+
+  group('Разбор на IMP', () {
+    test('примерът: договор, атака и игра се събират точно', () {
+      // Извън зона, par +420; 3NT е за 400, след атаката 430, взети са 8.
+      final parts = ImpBreakdown.of(
+        par: 420,
+        possible: 400,
+        afterLead: 430,
+        actual: -50,
+      );
+      expect((parts.contract, parts.lead, parts.play), (-1, 1, -10));
+      expect(parts.total, scoreToImps(-50 - 420));
+      final other = -parts;
+      expect((other.contract, other.lead, other.play), (1, -1, 10));
+    });
+
+    test('без атака ефектът ѝ остава в играта', () {
+      final parts = ImpBreakdown.of(par: 420, possible: 400, actual: 430);
+      expect((parts.contract, parts.lead, parts.play), (-1, null, 1));
+      expect(parts.total, 0);
+      expect((-parts).lead, isNull);
+    });
+
+    test('сборът е точен и на границите на таблицата', () {
+      for (final possible in [-100, 0, 10, 20, 40, 50, 420, 430, 600]) {
+        for (final afterLead in [-50, 10, 20, 420, 430, 1430]) {
+          for (final actual in [-200, 0, 10, 20, 490, 500]) {
+            final parts = ImpBreakdown.of(
+              par: 0,
+              possible: possible,
+              afterLead: afterLead,
+              actual: actual,
+            );
+            expect(parts.total, scoreToImps(actual));
+          }
+        }
+      }
+    });
+
+    test('nsScoreWith сменя само взятките', () {
+      final game = Game(
+        board: Board.auto(3), // EW в зона
+        contract: Contract(level: 4, suit: Suit.heart, doubled: true),
+        declarer: Direction.east,
+        tricksWon: 10,
+      );
+      expect(nsScoreWith(game, 10), game.nsScore);
+      expect(nsScoreWith(game, 9), 200);
+      expect(nsScoreWith(Game.passedOut(board: Board.auto(3)), 9), 0);
     });
   });
 

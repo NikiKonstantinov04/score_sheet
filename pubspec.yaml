@@ -36,6 +36,8 @@ dependencies:
   permission_handler: ^13.1.1
   # Избор на PBN файл; на Windows е само Dart и не пипа windows/
   file_picker: ^13.6.3
+  # Менюто на системата за споделяне на борд като картинка
+  share_plus: ^13.3.1
   # Double dummy solver (C++), виж packages/dds/README.md
   dds:
     path: packages/dds
@@ -64,6 +66,16 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Боите ♠ ♥ ♦ ♣ – без него Android ги рисува като емоджита. Същият файл е и
+  # за удебелен текст, за да не се удебелява изкуствено.
+  # Прави се с tool/make_suits_font.py.
+  fonts:
+    - family: Suits
+      fonts:
+        - asset: assets/fonts/Suits.ttf
+        - asset: assets/fonts/Suits.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

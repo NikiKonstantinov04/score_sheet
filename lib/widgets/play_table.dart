@@ -22,6 +22,9 @@ class PlayTable extends StatefulWidget {
   /// телефон, където буквите са твърде малки за пръст.
   final ValueChanged<int>? onPlay;
 
+  /// Подредбата за вертикален телефон: [phoneSize] вместо [size].
+  final bool phone;
+
   const PlayTable({
     super.key,
     required this.play,
@@ -29,35 +32,112 @@ class PlayTable extends StatefulWidget {
     this.forward = false,
     this.given,
     this.onPlay,
+    this.phone = false,
   });
 
   /// Масата се чертае в този размер и се мащабира цялата.
   static const size = Size(344, 324);
 
+  /// На телефон ширината е границата, затова масата е по-висока, а буквите са
+  /// по-едри спрямо нея.
+  static const phoneSize = Size(392, 403);
+
   @override
   State<PlayTable> createState() => _PlayTableState();
 }
 
-class _PlayTableState extends State<PlayTable>
-    with SingleTickerProviderStateMixin {
-  static const _card = Size(38, 46);
-  static const _winner = Color(0xFFF2C14E);
+/// Местата и размерите в двете подредби на масата.
+class _Metrics {
+  final Size size;
+
+  /// Картата от взятката и буквите върху нея.
+  final Size card;
+  final double cardFont;
 
   /// Местата на ръцете, по [Direction].
-  static const _hands = [
-    Rect.fromLTWH(112, 8, 120, 98),
-    Rect.fromLTWH(232, 113, 104, 98),
-    Rect.fromLTWH(112, 218, 120, 98),
-    Rect.fromLTWH(8, 113, 104, 98),
-  ];
+  final List<Rect> hands;
 
   /// Центровете на картите от взятката, по [Direction].
-  static const _slots = [
-    Offset(172, 133),
-    Offset(211, 162),
-    Offset(172, 191),
-    Offset(133, 162),
-  ];
+  final List<Offset> slots;
+
+  /// Дилърът и зоната, горе вляво.
+  final Rect info;
+  final double infoFont;
+
+  /// Редът с името на ръката и редовете с боите.
+  final double nameHeight;
+  final double nameFont;
+  final double suitHeight;
+  final double suitFont;
+
+  const _Metrics({
+    required this.size,
+    required this.card,
+    required this.cardFont,
+    required this.hands,
+    required this.slots,
+    required this.info,
+    required this.infoFont,
+    required this.nameHeight,
+    required this.nameFont,
+    required this.suitHeight,
+    required this.suitFont,
+  });
+
+  static const wide = _Metrics(
+    size: PlayTable.size,
+    card: Size(38, 46),
+    cardFont: 17,
+    hands: [
+      Rect.fromLTWH(112, 8, 120, 98),
+      Rect.fromLTWH(232, 113, 104, 98),
+      Rect.fromLTWH(112, 218, 120, 98),
+      Rect.fromLTWH(8, 113, 104, 98),
+    ],
+    slots: [
+      Offset(172, 133),
+      Offset(211, 162),
+      Offset(172, 191),
+      Offset(133, 162),
+    ],
+    info: Rect.fromLTWH(12, 12, 92, 80),
+    infoFont: 12,
+    nameHeight: 15,
+    nameFont: 11,
+    suitHeight: 18,
+    suitFont: 14,
+  );
+
+  static const phone = _Metrics(
+    size: PlayTable.phoneSize,
+    card: Size(40, 56),
+    cardFont: 20,
+    hands: [
+      Rect.fromLTWH(116, 8, 160, 125),
+      Rect.fromLTWH(258, 139, 126, 125),
+      Rect.fromLTWH(116, 270, 160, 125),
+      Rect.fromLTWH(8, 139, 126, 125),
+    ],
+    slots: [
+      Offset(196, 172.5),
+      Offset(237, 201.5),
+      Offset(196, 230.5),
+      Offset(155, 201.5),
+    ],
+    info: Rect.fromLTWH(12, 12, 98, 110),
+    infoFont: 15,
+    nameHeight: 18,
+    nameFont: 13,
+    suitHeight: 24,
+    suitFont: 20,
+  );
+}
+
+class _PlayTableState extends State<PlayTable>
+    with SingleTickerProviderStateMixin {
+  static const _winner = Color(0xFFF2C14E);
+
+  _Metrics get _metrics => widget.phone ? _Metrics.phone : _Metrics.wide;
 
   /// Пълната взятка първо се вижда, а в края на анимацията се прибира.
   late final _collect = AnimationController(
@@ -96,7 +176,7 @@ class _PlayTableState extends State<PlayTable>
     final complete = play.trick.isEmpty;
     final trick = complete ? play.lastTrick : play.trick;
     return SizedBox.fromSize(
-      size: PlayTable.size,
+      size: _metrics.size,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: dark ? const Color(0xFF16402A) : const Color(0xFF1F5B3A),
@@ -107,7 +187,7 @@ class _PlayTableState extends State<PlayTable>
             if (widget.board case final board?) _buildInfo(board),
             for (final hand in Direction.values)
               Positioned.fromRect(
-                rect: _hands[hand.index],
+                rect: _metrics.hands[hand.index],
                 child: _buildHand(hand),
               ),
             for (final (i, (hand, card)) in trick.indexed)
@@ -123,16 +203,17 @@ class _PlayTableState extends State<PlayTable>
     );
   }
 
-  Widget _buildInfo(Board board) => Positioned(
-    left: 12,
-    top: 12,
-    width: 92,
-    height: 80,
+  Widget _buildInfo(Board board) => Positioned.fromRect(
+    rect: _metrics.info,
     child: FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.topLeft,
       child: DefaultTextStyle.merge(
-        style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.3),
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: _metrics.infoFont,
+          height: 1.3,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -170,14 +251,17 @@ class _PlayTableState extends State<PlayTable>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          SizedBox(height: 15, child: _buildName(hand)),
+          SizedBox(height: _metrics.nameHeight, child: _buildName(hand)),
           for (final suit in const [
             Suit.spade,
             Suit.heart,
             Suit.diamond,
             Suit.club,
           ])
-            SizedBox(height: 18, child: _buildSuit(hand, suit, onTurn)),
+            SizedBox(
+              height: _metrics.suitHeight,
+              child: _buildSuit(hand, suit, onTurn),
+            ),
         ],
       ),
     );
@@ -192,7 +276,7 @@ class _PlayTableState extends State<PlayTable>
       spacing: 4,
       children: [
         Container(
-          width: 15,
+          width: _metrics.nameHeight,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: vulnerable
@@ -204,8 +288,8 @@ class _PlayTableState extends State<PlayTable>
             fit: BoxFit.scaleDown,
             child: Text(
               const ['N', 'E', 'S', 'W'][hand.index],
-              style: const TextStyle(
-                fontSize: 11,
+              style: TextStyle(
+                fontSize: _metrics.nameFont,
                 height: 1.2,
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
@@ -220,7 +304,7 @@ class _PlayTableState extends State<PlayTable>
             child: Text(
               hand.bgName,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: _metrics.nameFont,
                 height: 1.2,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -238,22 +322,22 @@ class _PlayTableState extends State<PlayTable>
         if (play.remaining[Deal.cardIndex(suit, rank)] == hand)
           Deal.cardIndex(suit, rank),
     ];
-    const style = TextStyle(
-      fontSize: 14,
+    final style = TextStyle(
+      fontSize: _metrics.suitFont,
       height: 1.2,
       fontWeight: FontWeight.bold,
     );
     return Row(
       children: [
         SizedBox(
-          width: 14,
+          width: _metrics.suitFont,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               suit.symbol,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: _metrics.suitFont + 1,
                 height: 1.2,
                 color: suitColor(context, suit),
               ),
@@ -267,7 +351,7 @@ class _PlayTableState extends State<PlayTable>
             alignment: Alignment.centerLeft,
             child: Row(
               children: [
-                if (cards.isEmpty) const Text(' –', style: style),
+                if (cards.isEmpty) Text(' –', style: style),
                 for (final card in cards)
                   _buildRank(card, style, onTurn && play.isLegal(card)),
               ],
@@ -314,9 +398,9 @@ class _PlayTableState extends State<PlayTable>
     required bool flies,
     required bool wins,
   }) {
-    final from = _hands[hand.index].center;
-    final slot = _slots[hand.index];
-    final winner = _hands[widget.play.leader.index].center;
+    final from = _metrics.hands[hand.index].center;
+    final slot = _metrics.slots[hand.index];
+    final winner = _metrics.hands[widget.play.leader.index].center;
     return TweenAnimationBuilder<double>(
       key: ValueKey('trick_$card'),
       tween: Tween(begin: flies ? 0 : 1, end: 1),
@@ -334,8 +418,8 @@ class _PlayTableState extends State<PlayTable>
           return Positioned.fromRect(
             rect: Rect.fromCenter(
               center: center,
-              width: _card.width,
-              height: _card.height,
+              width: _metrics.card.width,
+              height: _metrics.card.height,
             ),
             child: IgnorePointer(
               child: Opacity(
@@ -369,7 +453,7 @@ class _PlayTableState extends State<PlayTable>
         child: Text(
           Deal.cardText(card),
           style: TextStyle(
-            fontSize: 17,
+            fontSize: _metrics.cardFont,
             fontWeight: FontWeight.bold,
             color: suitColor(
               context,

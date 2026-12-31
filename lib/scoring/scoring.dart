@@ -74,11 +74,18 @@ double victoryPoints(int imps, int boards) {
 class TeamMatch {
   final Match table1; // маса 1
   final Match table2; // маса 2
+  final TeamAdjustments adjustments;
 
-  TeamMatch({required this.table1, required this.table2});
+  TeamMatch({
+    required this.table1,
+    required this.table2,
+    this.adjustments = const TeamAdjustments(),
+  });
 
-  /// Изчислява IMP за даден борд за отбор A.
+  /// Изчислява IMP за даден борд за отбор A. Присъденият резултат замества
+  /// изиграното и важи и за борд, който липсва на някоя маса.
   int getBoardImpsForTeamA(int boardNumber) {
+    if (adjustments.imps[boardNumber] case final awarded?) return awarded;
     final game1 = table1.getGameByBoardNumber(boardNumber);
     final game2 = table2.getGameByBoardNumber(boardNumber);
     if (game1 == null || game2 == null) {
@@ -101,37 +108,42 @@ class TeamMatch {
     return scoreToImps(teamAScore);
   }
 
-  /// Общ IMP за отбор A за всички бордове, които са налични и на двете маси.
-  int getTotalImpsForTeamA() {
-    // Взимаме всички номера на бордове от първата маса, за които има игра и на втората
-    final boardNumbers = table1.games
-        .map((g) => g.board.number)
-        .where((n) => table2.containsBoard(n))
-        .toList();
+  /// Бордовете с IMP: изиграните на двете маси и служебните.
+  Set<int> get scoredBoards => {
+    ..._numbers(table1).intersection(_numbers(table2)),
+    ...adjustments.imps.keys,
+  };
 
-    int total = 0;
-    for (final n in boardNumbers) {
-      total += getBoardImpsForTeamA(n);
-    }
-    return total;
-  }
+  /// Всички бордове в мача, и тези само на едната маса.
+  Set<int> get allBoards => {
+    ..._numbers(table1),
+    ..._numbers(table2),
+    ...adjustments.imps.keys,
+  };
+
+  /// Общ IMP за отбор A за всички бордове от [scoredBoards].
+  int getTotalImpsForTeamA() =>
+      scoredBoards.fold(0, (total, n) => total + getBoardImpsForTeamA(n));
 
   static Set<int> _numbers(Match match) => {
     for (final game in match.games) game.board.number,
   };
 
   /// Бордове, изиграни само на другата маса – не влизат в общия IMP.
-  Set<int> get missingOnTable1 => _numbers(table2).difference(_numbers(table1));
-  Set<int> get missingOnTable2 => _numbers(table1).difference(_numbers(table2));
+  Set<int> get missingOnTable1 =>
+      _numbers(table2).difference(_numbers(table1)).difference(scoredBoards);
+  Set<int> get missingOnTable2 =>
+      _numbers(table1).difference(_numbers(table2)).difference(scoredBoards);
 
-  /// Победните точки на двата отбора; null, докато няма общ борд.
+  /// Победните точки на двата отбора заедно с корекциите; null, докато няма
+  /// борд с IMP.
   ({double teamA, double teamB})? get victoryPointsByTeam {
-    final boards = _numbers(table1).intersection(_numbers(table2)).length;
+    final boards = scoredBoards.length;
     if (boards == 0) return null;
     final imps = getTotalImpsForTeamA();
     return (
-      teamA: victoryPoints(imps, boards),
-      teamB: victoryPoints(-imps, boards),
+      teamA: victoryPoints(imps, boards) + adjustments.vpA,
+      teamB: victoryPoints(-imps, boards) + adjustments.vpB,
     );
   }
 

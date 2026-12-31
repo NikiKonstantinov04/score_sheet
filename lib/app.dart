@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/home_screen.dart';
 import 'services/theme_service.dart';
+import 'widgets/game_colors.dart';
 
 class BridgeScoreApp extends StatelessWidget {
   const BridgeScoreApp({super.key});
@@ -37,6 +38,7 @@ class BridgeScoreApp extends StatelessWidget {
           ),
           theme: ThemeData(
             useMaterial3: true,
+            fontFamilyFallback: suitFonts,
             visualDensity: VisualDensity.adaptivePlatformDensity,
             colorScheme: colorSchemeLight,
             scaffoldBackgroundColor: const Color(0xFFF8F5F0),
@@ -58,19 +60,20 @@ class BridgeScoreApp extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamilyFallback: suitFonts),
               ),
             ),
             outlinedButtonTheme: OutlinedButtonThemeData(
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                textStyle: const TextStyle(fontSize: 16),
+                textStyle: const TextStyle(fontSize: 16, fontFamilyFallback: suitFonts),
               ),
             ),
           ),
           darkTheme: ThemeData(
             useMaterial3: true,
+            fontFamilyFallback: suitFonts,
             visualDensity: VisualDensity.adaptivePlatformDensity,
             colorScheme: colorSchemeDark,
             pageTransitionsTheme: const PageTransitionsTheme(
@@ -91,14 +94,14 @@ class BridgeScoreApp extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamilyFallback: suitFonts),
               ),
             ),
             outlinedButtonTheme: OutlinedButtonThemeData(
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                textStyle: const TextStyle(fontSize: 16),
+                textStyle: const TextStyle(fontSize: 16, fontFamilyFallback: suitFonts),
               ),
             ),
           ),

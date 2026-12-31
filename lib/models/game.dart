@@ -20,6 +20,12 @@ class Game {
   /// Важи за [deal], декларанта и коза; празно, ако няма такова.
   final List<int> play;
 
+  /// Бележка за разговора след мача; остава само на устройството.
+  final String note;
+
+  /// Отбелязан „За обсъждане“.
+  final bool discuss;
+
   Game({
     required this.board,
     required Contract this.contract,
@@ -30,6 +36,8 @@ class Game {
     this.deal,
     this.lead,
     this.play = const [],
+    this.note = '',
+    this.discuss = false,
   }) {
     if (tricksWon < 0 || tricksWon > 13) {
       throw ArgumentError('Броят взети взятки трябва да е между 0 и 13.');
@@ -42,6 +50,8 @@ class Game {
     this.hcp,
     this.bidding = const [],
     this.deal,
+    this.note = '',
+    this.discuss = false,
   }) : contract = null,
        declarer = null,
        lead = null,
@@ -55,8 +65,26 @@ class Game {
   /// Същата игра с друго записано разиграване.
   Game withPlay(List<int> play) => _copy(deal: deal, play: play);
 
-  Game _copy({required Deal? deal, required List<int> play}) => isPassedOut
-      ? Game.passedOut(board: board, hcp: hcp, bidding: bidding, deal: deal)
+  /// Същата игра с бележката и отметката на [other] – предишния запис на
+  /// борда, когато резултатът идва от QR код или файл.
+  Game withNoteOf(Game? other) => other == null
+      ? this
+      : _copy(deal: deal, play: play, note: other.note, discuss: other.discuss);
+
+  Game _copy({
+    required Deal? deal,
+    required List<int> play,
+    String? note,
+    bool? discuss,
+  }) => isPassedOut
+      ? Game.passedOut(
+          board: board,
+          hcp: hcp,
+          bidding: bidding,
+          deal: deal,
+          note: note ?? this.note,
+          discuss: discuss ?? this.discuss,
+        )
       : Game(
           board: board,
           contract: contract!,
@@ -67,6 +95,8 @@ class Game {
           deal: deal,
           lead: lead,
           play: play,
+          note: note ?? this.note,
+          discuss: discuss ?? this.discuss,
         );
 
   /// Кой атакува – играчът отляво на [declarer].
@@ -266,6 +296,8 @@ class Game {
     if (deal != null) 'deal': deal!.toPbn(),
     'lead': ?lead,
     if (play.isNotEmpty) 'play': play,
+    if (note.isNotEmpty) 'note': note,
+    if (discuss) 'discuss': true,
   };
 
   factory Game.fromJson(Map<String, dynamic> json) {
@@ -275,6 +307,9 @@ class Game {
         .map((b) => Bid.fromJson(b as Map<String, dynamic>))
         .toList();
     final deal = Deal.tryParse(json['deal']);
+    // Старите записи нямат и тези полета.
+    final note = json['note'] as String? ?? '';
+    final discuss = json['discuss'] as bool? ?? false;
 
     // Старите записи нямат това поле – те винаги имат договор.
     if (json['passedOut'] as bool? ?? false) {
@@ -283,6 +318,8 @@ class Game {
         hcp: hcp,
         bidding: bidding,
         deal: deal,
+        note: note,
+        discuss: discuss,
       );
     }
 
@@ -310,6 +347,8 @@ class Game {
         contract: contract,
         declarer: declarer,
       ),
+      note: note,
+      discuss: discuss,
     );
   }
 }

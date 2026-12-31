@@ -17,6 +17,7 @@ Future<void> openSavedMatch(BuildContext context, SavedMatchInfo info) async {
   Match? singleMatch;
   Match? table1;
   Match? table2;
+  var adjustments = const TeamAdjustments();
   try {
     final data = await StorageService.loadMatchData(info.id);
     if (data == null) {
@@ -29,6 +30,9 @@ Future<void> openSavedMatch(BuildContext context, SavedMatchInfo info) async {
     } else {
       table1 = Match.fromJson(data['table1'] as Map<String, dynamic>);
       table2 = Match.fromJson(data['table2'] as Map<String, dynamic>);
+      adjustments = TeamAdjustments.fromJson(
+        data['adjustments'] as Map<String, dynamic>?,
+      );
     }
   } catch (_) {
     showMessage('Мачът е повреден и не може да се отвори');
@@ -43,6 +47,7 @@ Future<void> openSavedMatch(BuildContext context, SavedMatchInfo info) async {
         existingSingleMatch: singleMatch,
         existingTable1: table1,
         existingTable2: table2,
+        existingAdjustments: adjustments,
         savedMatchId: info.id,
         savedMatchName: info.name,
       ),

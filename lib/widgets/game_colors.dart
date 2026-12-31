@@ -2,6 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 
+/// Шрифтът със знаците на боите. Без него Android ги рисува като емоджита и не
+/// спазва цвета на текста. Подава се на темата и на стиловете без шрифт.
+///
+/// „sans-serif“ е системният шрифт на Android и трябва да е пръв: „Roboto“ може
+/// да не се намира по име и тогава буквите и цифрите идват от различни шрифтове.
+const suitFonts = ['sans-serif', 'Suits'];
+
 /// Цветовете на резултатите и мастите – по-светли в тъмна тема, за да се четат.
 Color _shade(BuildContext context, MaterialColor color, {int light = 700}) =>
     color[Theme.of(context).brightness == Brightness.dark ? 400 : light]!;
@@ -16,6 +23,10 @@ Color redoubleColor(BuildContext context) => _shade(context, Colors.blue);
 
 /// Число със знак: +4, -4, 0.
 String signedText(int value) => value > 0 ? '+$value' : '$value';
+
+/// Победни точки със знак: +1.00, -0.50.
+String signedVpText(double value) =>
+    '${value > 0 ? '+' : ''}${value.toStringAsFixed(2)}';
 
 /// Цвят според знака; null при 0.
 Color? signColor(BuildContext context, int value) => value > 0

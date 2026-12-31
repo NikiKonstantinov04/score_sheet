@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/game_input_screen.dart';
@@ -181,7 +182,7 @@ void main() {
     tester,
   ) async {
     await open(tester);
-    expect(find.text('анонси, атака, карти'), findsOneWidget);
+    expect(find.text('анонси, атака, карти, бележка'), findsOneWidget);
     expect(find.text('Анонси'), findsNothing);
     await openMore(tester);
     expect(find.text('Анонси'), findsOneWidget);
@@ -287,6 +288,38 @@ void main() {
       ),
     );
     expect(find.text('Пас'), findsNWidgets(2));
+  });
+
+  testWidgets('Бележка: записва се, а цифрите не сменят нивото', (
+    tester,
+  ) async {
+    final existing = Game(
+      board: Board.auto(1),
+      contract: Contract(level: 4, suit: Suit.spade),
+      declarer: Direction.west,
+      tricksWon: 10,
+      note: 'Стара',
+    );
+    final saved = await open(
+      tester,
+      kare: false,
+      existing: existing,
+      size: const Size(360, 740),
+    );
+    expect(find.text('въведени: бележка'), findsOneWidget);
+    final note = find.byKey(const ValueKey('note'));
+    await tester.ensureVisible(note);
+    await tester.tap(note);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit3, character: '3');
+    await tester.pump();
+    await tester.enterText(note, '  Защо не 3NT?  ');
+    await tapText(tester, 'За обсъждане');
+    await tapText(tester, 'ЗАПАЗИ РЕЗУЛТАТА');
+    expect(tester.takeException(), isNull);
+    final game = saved()!;
+    expect((game.note, game.discuss), ('Защо не 3NT?', true));
+    expect(game.contract!.level, 4);
   });
 
   testWidgets('Атака: избор и изчистване', (tester) async {

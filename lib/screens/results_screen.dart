@@ -18,9 +18,12 @@ class ResultsScreen extends StatelessWidget {
   final Match? singleMatch;
   final Match? table1;
   final Match? table2;
+  final TeamAdjustments adjustments;
 
-  /// Отваря разиграването на борд от дадената маса.
-  final void Function(Match match, int boardNumber)? onPlay;
+  /// Отваря разиграването на борд от дадената маса, по избор след [position]
+  /// карти, и приключва, когато то се затвори.
+  final Future<void> Function(Match match, int boardNumber, {int? position})?
+  onPlay;
 
   const ResultsScreen({
     super.key,
@@ -28,6 +31,7 @@ class ResultsScreen extends StatelessWidget {
     this.singleMatch,
     this.table1,
     this.table2,
+    this.adjustments = const TeamAdjustments(),
     this.onPlay,
   });
 
@@ -187,11 +191,8 @@ class ResultsScreen extends StatelessWidget {
         return;
       }
 
-      final teamMatch = TeamMatch(table1: table1!, table2: table2!);
-      final boardNumbers = <int>{};
-      boardNumbers.addAll(table1!.games.map((g) => g.board.number));
-      boardNumbers.addAll(table2!.games.map((g) => g.board.number));
-      final sorted = boardNumbers.toList()..sort();
+      final teamMatch = _teamMatch;
+      final sorted = teamMatch.allBoards.toList()..sort();
 
       buffer.writeln('Bridge Scorer – Резултати (Отборно)');
       buffer.writeln('=' * 60);
@@ -208,16 +209,16 @@ class ResultsScreen extends StatelessWidget {
         final c2 = game2 != null ? _contractText(game2.contract) : '--';
         final d2 = game2 != null ? _getDeclarerLetter(game2.declarer) : '--';
 
-        int impA = 0;
-        int impB = 0;
-        try {
-          impA = teamMatch.getBoardImpsForTeamA(boardNumber);
-          impB = -impA;
-        } catch (_) {
-          // непълен борд – пропускаме
-        }
+        // Непълният борд няма IMP.
+        final impA = teamMatch.scoredBoards.contains(boardNumber)
+            ? teamMatch.getBoardImpsForTeamA(boardNumber)
+            : 0;
+        final awarded = adjustments.imps.containsKey(boardNumber);
 
-        buffer.writeln('$boardNumber | $c1 | $d1 | $c2 | $d2 | $impA | $impB');
+        buffer.writeln(
+          '$boardNumber | $c1 | $d1 | $c2 | $d2 | $impA | ${-impA}'
+          '${awarded ? ' (служебен)' : ''}',
+        );
       }
 
       final teamA = teamMatch.getTotalImpsForTeamA();
@@ -231,6 +232,7 @@ class ResultsScreen extends StatelessWidget {
           '  |  Отбор B: ${points.teamB.toStringAsFixed(2)}',
         );
       }
+      if (_vpAdjustmentText case final text?) buffer.writeln(text);
       if (missingBoardsText(teamMatch) case final missing?) {
         buffer.writeln(missing);
       }
@@ -300,21 +302,32 @@ class ResultsScreen extends StatelessWidget {
     ];
   }
 
+  TeamMatch get _teamMatch =>
+      TeamMatch(table1: table1!, table2: table2!, adjustments: adjustments);
+
+  /// Корекциите във VP, които вече са в резултата; null, ако няма.
+  String? get _vpAdjustmentText {
+    final parts = [
+      for (final (team, value) in [
+        ('A', adjustments.vpA),
+        ('B', adjustments.vpB),
+      ])
+        if (value != 0) 'отбор $team ${signedVpText(value)}',
+    ];
+    return parts.isEmpty ? null : 'Корекция във VP: ${parts.join(', ')}';
+  }
+
   Widget _buildTeamResults(BuildContext context) {
     if (table1 == null || table2 == null) {
       return _buildEmptyState(context);
     }
 
-    final teamMatch = TeamMatch(table1: table1!, table2: table2!);
+    final teamMatch = _teamMatch;
     final teamA = teamMatch.getTotalImpsForTeamA();
     final teamB = -teamA;
 
-    final boardNumbers = <int>{};
-    boardNumbers.addAll(table1!.games.map((g) => g.board.number));
-    boardNumbers.addAll(table2!.games.map((g) => g.board.number));
-    final sortedBoardNumbers = boardNumbers.toList()..sort();
-
-    if (boardNumbers.isEmpty) return _buildEmptyState(context);
+    final sortedBoardNumbers = teamMatch.allBoards.toList()..sort();
+    if (sortedBoardNumbers.isEmpty) return _buildEmptyState(context);
 
     return _buildPage([
       _buildTotalCard(
@@ -325,6 +338,7 @@ class ResultsScreen extends StatelessWidget {
         rightLabel: 'Отбор B',
         rightValue: teamB,
         points: teamMatch.victoryPointsByTeam,
+        info: _vpAdjustmentText,
         note: missingBoardsText(teamMatch),
       ),
       const SizedBox(height: 16),
@@ -345,8 +359,11 @@ class ResultsScreen extends StatelessWidget {
     ];
     return ScoreRow(
       number: number,
-      // Борд само на едната маса няма IMP.
-      imp: games.contains(null) ? null : teamMatch.getBoardImpsForTeamA(number),
+      // Борд само на едната маса няма IMP, освен ако е присъден.
+      imp: teamMatch.scoredBoards.contains(number)
+          ? teamMatch.getBoardImpsForTeamA(number)
+          : null,
+      awarded: adjustments.imps.containsKey(number),
       cells: [
         for (final game in games)
           game == null ? const Text('--') : GameText(game),
@@ -358,6 +375,10 @@ class ResultsScreen extends StatelessWidget {
             game == null ? '--' : signedText(game.nsScore),
           ),
         ('Зона', _zoneText(Board.auto(number).zone)),
+        // Надписите са еднакви за всички редове, затова колоната я има само
+        // ако има служебни бордове.
+        if (adjustments.imps.isNotEmpty)
+          ('Служебен', adjustments.imps.containsKey(number) ? 'да' : '–'),
       ],
     );
   }
@@ -365,17 +386,23 @@ class ResultsScreen extends StatelessWidget {
   /// Анализът се показва само за изиграни бордове с въведени карти.
   Widget? _buildAnalysis() {
     final matches = [?singleMatch, ?table1, ?table2];
-    final games = analysedGames(matches);
-    if (games.isEmpty) return null;
+    if (analysedGames(matches).isEmpty) return null;
     final onPlay = this.onPlay;
-    return MatchAnalysis(
-      games: games,
-      onPlay: onPlay == null
-          ? null
-          : (g) => onPlay(
-              matches[g.table == null ? 0 : g.table! - 1],
-              g.game.board.number,
-            ),
+    return StatefulBuilder(
+      builder: (context, setState) => MatchAnalysis(
+        games: analysedGames(matches),
+        onPlay: onPlay == null
+            ? null
+            : (g, {position}) async {
+                await onPlay(
+                  matches[g.table == null ? 0 : g.table! - 1],
+                  g.game.board.number,
+                  position: position,
+                );
+                // Може вече да има друго записано разиграване.
+                if (context.mounted) setState(() {});
+              },
+      ),
     );
   }
 
@@ -387,6 +414,7 @@ class ResultsScreen extends StatelessWidget {
     required String rightLabel,
     required int rightValue,
     ({double teamA, double teamB})? points,
+    String? info,
     String? note,
   }) {
     final theme = Theme.of(context);
@@ -433,6 +461,10 @@ class ResultsScreen extends StatelessWidget {
               ),
             ],
           ),
+          if (info != null) ...[
+            const SizedBox(height: 12),
+            Text(info, textAlign: TextAlign.center),
+          ],
           if (note != null) ...[
             const SizedBox(height: 12),
             Text(

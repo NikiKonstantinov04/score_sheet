@@ -119,7 +119,9 @@ class QrPayload {
     for (final game in match['games'] as List) {
       (game as Map<String, dynamic>)
         ..remove('deal')
-        ..remove('bidding');
+        ..remove('bidding')
+        ..remove('note')
+        ..remove('discuss');
     }
     return QrPayload(
       tableNumber: map['tableNumber'] as int,

@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/double_dummy.dart';
+import '../widgets/auction_table.dart';
 import '../widgets/contract_text.dart';
 import '../widgets/discard_guard.dart';
 import '../widgets/game_colors.dart';
 import '../widgets/play_table.dart';
+import '../widgets/table_layout.dart';
 
 /// Разиграване карта по карта; double dummy анализът оценява всяка карта на
 /// играча на ход.
@@ -35,6 +37,10 @@ class PlayScreen extends StatefulWidget {
   /// дали е успяло. Без него, напр. от началния екран, няма запис.
   final Future<bool> Function(List<int> cards)? onSave;
 
+  /// Колко карти от [saved] са изиграни при отваряне; null = от атаката или от
+  /// края, ако разиграването не е завършено.
+  final int? position;
+
   const PlayScreen({
     super.key,
     required this.deal,
@@ -45,6 +51,7 @@ class PlayScreen extends StatefulWidget {
     this.lead,
     this.saved = const [],
     this.onSave,
+    this.position,
   });
 
   @override
@@ -58,7 +65,10 @@ class _PlayScreenState extends State<PlayScreen> {
   late List<int> _line = _startLine();
 
   /// Завършеното се разглежда от атаката, а незавършеното се продължава.
-  late int _position = _line.length == 52 ? 1 : _line.length;
+  late int _position = switch (widget.position) {
+    final position? when position <= _line.length => position,
+    _ => _line.length == 52 ? 1 : _line.length,
+  };
 
   late Play _play = _playAt(_position);
 
@@ -267,12 +277,7 @@ class _PlayScreenState extends State<PlayScreen> {
   /// Колко взятки губи с [card] страната, която е на ход; null без анализ.
   int? _given(Play play, int card) {
     final result = _results[_key(play.cards)];
-    final value = result?[card];
-    if (value == null) return null;
-    final values = result!.nonNulls;
-    return play.declarerSideToPlay
-        ? values.reduce(max) - value
-        : value - values.reduce(min);
+    return result == null ? null : givenTricks(play, result, card);
   }
 
   static String _givenText(int? given) => switch (given) {
@@ -297,6 +302,7 @@ class _PlayScreenState extends State<PlayScreen> {
     return Scaffold(
       appBar: AppBar(
         title: _buildTitle(),
+        centerTitle: true,
         actions: [
           if (widget.onSave != null) ...[
             if (_saved.isNotEmpty)
@@ -328,7 +334,10 @@ class _PlayScreenState extends State<PlayScreen> {
               autofocus: true,
               child: SafeArea(
                 child: LayoutBuilder(
-                  builder: (context, constraints) => constraints.maxWidth >= 700
+                  builder: (context, constraints) =>
+                      TableLayout.fits(constraints)
+                      ? _buildColumns()
+                      : constraints.maxWidth >= 700
                       ? _buildWide(constraints)
                       : _buildNarrow(constraints),
                 ),
@@ -378,21 +387,69 @@ class _PlayScreenState extends State<PlayScreen> {
     );
   }
 
-  /// На телефон всичко е на един екран: масата заема останалото място.
-  Widget _buildNarrow(BoxConstraints constraints) => Padding(
+  static const _narrowTablePadding = 6.0;
+
+  /// Височината на редовете в ръката на телефон. Масата е с предимство: тя
+  /// заема цялата ширина, а редовете растат само ако остане място. На нисък
+  /// телефон се смалява масата.
+  static double _narrowRow(BoxConstraints constraints) {
+    const others = 2 * 8 + 40 + 24 + 48 + 4 * 8 + 3 * 4;
+    final height = constraints.maxHeight;
+    final table =
+        (constraints.maxWidth - 2 * _narrowTablePadding) /
+        PlayTable.phoneSize.aspectRatio;
+    final free = (height - others - table) / 4;
+    return free.clamp(height >= 640 ? 42.0 : 38.0, 48.0).floorToDouble();
+  }
+
+  /// На телефон всичко е на един екран: масата заема останалото място и е
+  /// почти до ръба, за да са буквите ѝ едри.
+  Widget _buildNarrow(BoxConstraints constraints) {
+    Widget inset(Widget child) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: child,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        spacing: 8,
+        children: [
+          inset(_buildScore(showLogButton: true)),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _narrowTablePadding,
+              ),
+              // За разлика от Center така масата и расте.
+              child: SizedBox.expand(
+                child: FittedBox(child: _buildTable(phone: true)),
+              ),
+            ),
+          ),
+          inset(_buildStatus()),
+          inset(_buildHand(rowHeight: _narrowRow(constraints))),
+          inset(_buildTools()),
+        ],
+      ),
+    );
+  }
+
+  /// Масата е в средата, отляво е изиграното, отдясно – ръката на ход.
+  Widget _buildColumns() => Padding(
     padding: const EdgeInsets.all(12),
-    child: Column(
-      spacing: 8,
-      children: [
-        _buildScore(showLogButton: true),
-        Expanded(
-          child: Center(child: FittedBox(child: _buildTable())),
-        ),
-        _buildStatus(),
-        // На нисък телефон редовете са по-ниски, за да се чете масата.
-        _buildHand(rowHeight: constraints.maxHeight >= 640 ? 44 : 38),
-        _buildTools(),
-      ],
+    child: TableLayout(
+      aspectRatio: PlayTable.size.aspectRatio,
+      left: Column(
+        children: [
+          _buildScore(showLogButton: false),
+          Expanded(child: _buildLogList()),
+        ],
+      ),
+      table: _buildTable(playable: true),
+      right: Column(
+        spacing: 8,
+        children: [_buildStatus(), _buildHand(rowHeight: 72), _buildTools()],
+      ),
     ),
   );
 
@@ -403,6 +460,8 @@ class _PlayScreenState extends State<PlayScreen> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
         spacing: 16,
         children: [
           SizedBox(
@@ -412,28 +471,25 @@ class _PlayScreenState extends State<PlayScreen> {
             ),
             child: FittedBox(child: _buildTable(playable: showLog)),
           ),
-          Expanded(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Column(
-                  spacing: 8,
-                  children: [
-                    _buildScore(showLogButton: !showLog),
-                    _buildStatus(),
-                    _buildHand(rowHeight: showLog ? 50 : null),
-                    Expanded(
-                      child: showLog
-                          ? ListView(
-                              padding: const EdgeInsets.only(top: 8),
-                              children: _buildLog(),
-                            )
-                          : const SizedBox(),
-                    ),
-                    _buildTools(),
-                  ],
-                ),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Column(
+                spacing: 8,
+                children: [
+                  _buildScore(showLogButton: !showLog),
+                  _buildStatus(),
+                  _buildHand(
+                    rowHeight: !showLog
+                        ? null
+                        : constraints.maxHeight >= 600
+                        ? 64
+                        : 50,
+                  ),
+                  if (!showLog) const Spacer(),
+                  _buildTools(),
+                  if (showLog) Expanded(child: _buildLogList()),
+                ],
               ),
             ),
           ),
@@ -442,7 +498,11 @@ class _PlayScreenState extends State<PlayScreen> {
     );
   }
 
-  Widget _buildTable({bool playable = false}) => PlayTable(
+  Widget _buildLogList() =>
+      ListView(padding: const EdgeInsets.only(top: 8), children: _buildLog());
+
+  Widget _buildTable({bool playable = false, bool phone = false}) => PlayTable(
+    phone: phone,
     play: _play,
     board: widget.board,
     forward: _forward,
@@ -453,7 +513,7 @@ class _PlayScreenState extends State<PlayScreen> {
   /// Взятките на двете страни, поредната взятка и прогнозата.
   Widget _buildScore({required bool showLogButton}) {
     final colors = Theme.of(context).colorScheme;
-    const bold = TextStyle(fontSize: 17, fontWeight: FontWeight.bold);
+    const bold = TextStyle(fontSize: 20, fontWeight: FontWeight.bold);
 
     Widget side(String label, int tricks) => Row(
       mainAxisSize: MainAxisSize.min,
@@ -660,7 +720,7 @@ class _PlayScreenState extends State<PlayScreen> {
           SizedBox(
             width: min(56, ((maxWidth - 6 * gap) / 7).floorToDouble()),
             height: 54,
-            child: _buildCard(card, showSuit: true),
+            child: _buildCard(card, height: 54, showSuit: true),
           ),
     ],
   );
@@ -708,7 +768,7 @@ class _PlayScreenState extends State<PlayScreen> {
                   SizedBox(
                     width: width,
                     height: rowHeight,
-                    child: _buildCard(card, showSuit: false),
+                    child: _buildCard(card, height: rowHeight, showSuit: false),
                   ),
               ],
             ),
@@ -717,8 +777,15 @@ class _PlayScreenState extends State<PlayScreen> {
     );
   }
 
-  /// Карта за игра с оценката ѝ; непозволените са бледи.
-  Widget _buildCard(int card, {required bool showSuit}) {
+  /// Карта за игра с оценката ѝ; непозволените са бледи. Буквите растат с
+  /// [height], а оценката заема почти половината карта. На ниските карти на
+  /// телефон делът ѝ е малко по-голям, за да се чете.
+  Widget _buildCard(
+    int card, {
+    required double height,
+    required bool showSuit,
+  }) {
+    final strip = (height * (height < 50 ? 0.48 : 0.45)).roundToDouble();
     final colors = Theme.of(context).colorScheme;
     final legal = _play.isLegal(card);
     final result = _showDd ? _results[_key(_play.cards)] : null;
@@ -760,7 +827,8 @@ class _PlayScreenState extends State<PlayScreen> {
                       child: Text(
                         Deal.cardText(card).substring(showSuit ? 0 : 1),
                         style: TextStyle(
-                          fontSize: 18,
+                          fontSize: height * 0.4,
+                          height: 1.1,
                           fontWeight: FontWeight.bold,
                           color: suitColor(context, Suit.values[card ~/ 13]),
                         ),
@@ -772,7 +840,7 @@ class _PlayScreenState extends State<PlayScreen> {
                   // Без загуба е плътно, а подаряващата е само с контур, за да
                   // не се разчита единствено на цвета.
                   Container(
-                    height: 17,
+                    height: strip,
                     alignment: Alignment.center,
                     color: good ? color : color.withValues(alpha: 0.15),
                     child: FittedBox(
@@ -780,7 +848,7 @@ class _PlayScreenState extends State<PlayScreen> {
                       child: Text(
                         _overText(value),
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: strip * 0.8,
                           height: 1.1,
                           fontWeight: FontWeight.bold,
                           color: good ? colors.surfaceContainerLowest : color,
@@ -903,58 +971,12 @@ class _PlayScreenState extends State<PlayScreen> {
   Widget? _buildBidding() {
     final board = widget.board;
     if (board == null || widget.bidding.isEmpty) return null;
-    final colors = Theme.of(context).colorScheme;
-    // Колоните са W, N, E, S, както обичайно се пишат.
-    final cells = [
-      for (var i = 0; i < (board.dealer.index + 1) % 4; i++) null,
-      ...widget.bidding,
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 4,
       children: [
         _heading('Анонси'),
-        Table(
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          children: [
-            TableRow(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              children: [
-                for (final letter in const ['W', 'N', 'E', 'S'])
-                  Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Text(
-                      letter,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-              ],
-            ),
-            for (var row = 0; row < cells.length; row += 4)
-              TableRow(
-                children: [
-                  for (var i = row; i < row + 4; i++)
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Text(
-                        i < cells.length ? cells[i]?.display ?? '' : '',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: i < cells.length && cells[i]?.suit != null
-                              ? suitColor(context, cells[i]!.suit!)
-                              : colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-          ],
-        ),
+        AuctionTable(dealer: board.dealer, bidding: widget.bidding),
       ],
     );
   }

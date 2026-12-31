@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:dds/dds.dart';
 
@@ -110,6 +111,45 @@ Future<List<int?>> analysePlay(Play play) async {
         final own => play.declarerTricks + play.tricksLeft - own,
       },
   ];
+}
+
+/// Колко взятки губи с [card] страната на ход; [tricks] са от [analysePlay] за
+/// същото [play]. Връща null за карта, която не може да се играе.
+int? givenTricks(Play play, List<int?> tricks, int card) {
+  final value = tricks[card];
+  if (value == null) return null;
+  final all = tricks.nonNulls;
+  return play.declarerSideToPlay
+      ? all.reduce(max) - value
+      : value - all.reduce(min);
+}
+
+/// Карта от записано разиграване, която подарява взятки.
+class PlayMistake {
+  final int index; // мястото ѝ в разиграването
+  final Direction hand;
+  final int card;
+  final int given;
+
+  const PlayMistake(this.index, this.hand, this.card, this.given);
+
+  int get trick => index ~/ 4 + 1;
+}
+
+/// Грешката в карта [index] от записаното разиграване на [end]; null, ако тя
+/// не подарява нищо.
+Future<PlayMistake?> mistakeAt(Play end, int index) async {
+  final play = Play(
+    deal: end.deal,
+    contract: end.contract,
+    declarer: end.declarer,
+    cards: end.cards.sublist(0, index),
+  );
+  // Единствената възможна карта не е грешка и не иска анализ.
+  if (play.legalCards.length == 1) return null;
+  final card = end.cards[index];
+  final given = givenTricks(play, await analysePlay(play), card)!;
+  return given == 0 ? null : PlayMistake(index, play.turn, card, given);
 }
 
 Future<List<int>> _runCards(

@@ -12,6 +12,7 @@ import 'package:score_sheet/screens/play_setup_screen.dart';
 import 'package:score_sheet/services/double_dummy.dart';
 import 'package:score_sheet/widgets/contract_selector.dart';
 import 'package:score_sheet/widgets/deal_diagram.dart';
+import 'package:score_sheet/widgets/game_colors.dart';
 import 'package:score_sheet/widgets/match_analysis.dart';
 import 'package:score_sheet/widgets/play_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -189,6 +190,21 @@ void main() {
     fail('Анализът не приключи');
   }
 
+  /// Всяка боя на екрана е с шрифта [suitFonts], иначе на Android е емоджи.
+  void expectSuitFont(WidgetTester tester) {
+    final texts = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .where((text) => text.text.toPlainText().contains(RegExp('[♠♥♦♣]')));
+    expect(texts, isNotEmpty);
+    for (final text in texts) {
+      expect(
+        text.text.style?.fontFamilyFallback,
+        suitFonts,
+        reason: text.text.toPlainText(),
+      );
+    }
+  }
+
   for (final size in const [Size(400, 740), Size(740, 360), Size(1366, 768)]) {
     testWidgets('От началния екран до изиграна взятка при ${size.width}', (
       tester,
@@ -233,6 +249,9 @@ void main() {
       }
 
       await choose(find.widgetWithText(ChoiceChip, '6'));
+      // Боята да е и в бутона „Разиграй 6♥ от S“.
+      await choose(find.widgetWithText(ChoiceChip, '♥'));
+      expectSuitFont(tester);
       await choose(find.widgetWithText(ChoiceChip, 'NT'));
       await choose(
         find.descendant(
@@ -257,6 +276,7 @@ void main() {
       expect(text('expected'), '12 (=)');
       await playCard('♥K');
       expect(text('last_card'), 'Запад ♥K: подарява 1 взятка');
+      expectSuitFont(tester);
       expect(text('expected'), '13 (+1)');
       // Север трябва да отговори на купата – другите карти не се играят.
       await playCard('♣A');
@@ -578,6 +598,72 @@ void main() {
     });
   });
 
+  // 1280 е границата за три колони.
+  for (final (size, columns) in const [
+    (Size(1920, 1000), true),
+    (Size(1366, 768), true),
+    (Size(1280, 720), true),
+    (Size(1279, 720), false),
+    (Size(740, 360), false),
+  ]) {
+    testWidgets('Масата и колоните са центрирани при ${size.width}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final game = Game(
+        board: Board.auto(1),
+        contract: slam,
+        declarer: Direction.south,
+        tricksWon: 12,
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: PlaySetupScreen(games: [AnalysedGame(game, deal)])),
+      );
+      await settle(tester);
+
+      void check(Rect table, Rect side) {
+        if (columns) {
+          expect(table.center.dx, closeTo(size.width / 2, 1));
+          expect(side.left, greaterThan(table.right));
+          expect(side.width, inInclusiveRange(300, 420));
+        } else {
+          // Празното място отляво и отдясно е еднакво.
+          expect(table.left, closeTo(size.width - side.right, 1));
+        }
+        expect(tester.takeException(), isNull);
+      }
+
+      final diagram = tester.getRect(
+        find
+            .ancestor(
+              of: find.byType(DealDiagram),
+              matching: find.byType(FittedBox),
+            )
+            .last,
+      );
+      check(diagram, tester.getRect(find.byType(LevelChips)));
+
+      // Друг договор, за да се отвори разиграване без запис.
+      await tester.tap(find.widgetWithText(ChoiceChip, '5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Разиграй'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+      final first = tester.getRect(
+        find
+            .ancestor(
+              of: find.byTooltip('В началото'),
+              matching: find.byType(Row),
+            )
+            .first,
+      );
+      check(tester.getRect(find.byType(PlayTable)), first);
+    });
+  }
+
   group('Маса и анимации', () {
     Future<void> open(
       WidgetTester tester, {
@@ -614,7 +700,7 @@ void main() {
     // Центърът на картата в координатите на масата.
     Offset place(WidgetTester tester, String name) {
       final table = tester.getRect(find.byType(PlayTable));
-      final scale = table.width / PlayTable.size.width;
+      final scale = table.width / PlayTable.phoneSize.width;
       final face = find.descendant(
         of: onTable(name),
         matching: find.byType(DecoratedBox),
@@ -721,6 +807,49 @@ void main() {
         }
         expect(rows, [...rows]..sort());
         expect(rows.toSet(), hasLength(4));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    // 811 е Samsung A54 без лентите на системата. Преди масата беше 344 dp
+    // широка, буквите в нея 14 px, а картите отдолу – 60 dp високи.
+    for (final (size, tableWidth, letters, maxCard) in const [
+      (Size(411, 811), 390, 19, 45),
+      (Size(360, 640), 240, 12, 40),
+    ]) {
+      testWidgets('голяма маса и ниско меню при ${size.width}', (tester) async {
+        await open(tester, size: size); // Запад: ♠543 ♥KT43 ♦KT5 ♣862
+        final table = tester.getRect(find.byType(PlayTable));
+        expect(table.width, greaterThan(tableWidth));
+        expect(table.left, greaterThanOrEqualTo(0));
+        expect(table.right, lessThanOrEqualTo(size.width));
+
+        // Размерът на буквите на екрана, след мащабирането на масата.
+        final rank = find
+            .descendant(of: find.byType(PlayTable), matching: find.text('K'))
+            .last; // при Запад, на Север дългата боя е смалена
+        final style = tester.widget<Text>(rank).style!;
+        final shown = tester.getRect(rank).height / style.height!;
+        expect(shown, greaterThan(letters));
+
+        final face = find.byKey(ValueKey('play_${card('♥K')}'));
+        final rect = tester.getRect(face);
+        expect(rect.height, inInclusiveRange(38, maxCard));
+        expect(rect.width, greaterThanOrEqualTo(40)); // за пръст
+        // Оценката остава по-едра от старите 13 px.
+        final value = find.descendant(of: face, matching: find.byType(Text));
+        expect(
+          tester.widget<Text>(value.last).style!.fontSize,
+          greaterThan(14),
+        );
+
+        // Всичко е едно под друго и се събира на екрана.
+        expect(table.bottom, lessThan(tester.getRect(face).top));
+        final tools = tester.getRect(find.byTooltip('В началото'));
+        final clubs = find.byKey(ValueKey('play_${card('♣8')}'));
+        expect(tester.getRect(clubs).bottom, lessThan(tools.top));
+        expect(tools.bottom, lessThanOrEqualTo(size.height));
+        expect(find.byType(Scrollable), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }

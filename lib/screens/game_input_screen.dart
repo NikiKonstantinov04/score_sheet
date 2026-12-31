@@ -74,7 +74,11 @@ class _GameInputScreenState extends State<GameInputScreen> {
   final _hcpController = TextEditingController();
   final _hcpFocus = FocusNode();
 
-  /// Отворено ли е „Още“ (анонси, атака, карти).
+  final _noteController = TextEditingController();
+  final _noteFocus = FocusNode();
+  bool _discuss = false;
+
+  /// Отворено ли е „Още“ (анонси, атака, карти, бележка).
   late bool _showMore;
   final _moreKey = GlobalKey();
 
@@ -98,6 +102,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
         // Записаните взятки са факт – смяна на договора не ги променя.
         _tricksEdited = true;
       }
+      _noteController.text = game.note;
+      _discuss = game.discuss;
       _hcp = game.hcp;
       _hcpController.text = _hcp?.toString() ?? '';
       _bidding = List.from(game.bidding);
@@ -133,12 +139,16 @@ class _GameInputScreenState extends State<GameInputScreen> {
     _hcpController.text,
     ..._bidding.map((b) => b.display),
     _deal?.toPbn(),
+    _noteController.text,
+    _discuss,
   ].join('|');
 
   @override
   void dispose() {
     _hcpController.dispose();
     _hcpFocus.dispose();
+    _noteController.dispose();
+    _noteFocus.dispose();
     super.dispose();
   }
 
@@ -215,7 +225,10 @@ class _GameInputScreenState extends State<GameInputScreen> {
 
   /// Клавиши за Windows: 1–7 за нивото, Enter за запис.
   KeyEventResult _onKey(FocusNode page, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // В бележката всички клавиши са за текста.
+    if (event is! KeyDownEvent || _noteFocus.hasFocus) {
+      return KeyEventResult.ignored;
+    }
     final level = int.tryParse(event.character ?? '');
     // Докато се пише HCP, цифрите са за полето.
     if (level != null && level >= 1 && level <= 7 && !_hcpFocus.hasFocus) {
@@ -248,6 +261,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
     if (_bidding.isNotEmpty) 'анонси',
     if (_lead != null) 'атака',
     if (_deal != null && !_dealHidden) 'карти',
+    if (_noteController.text.isNotEmpty || _discuss) 'бележка',
   ];
 
   void _toggleMore() {
@@ -320,6 +334,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
         hcp: hcp,
         bidding: _bidding,
         deal: _deal,
+        note: _noteController.text.trim(),
+        discuss: _discuss,
       );
     }
     if (_suit == null || _declarer == null) return null;
@@ -338,6 +354,8 @@ class _GameInputScreenState extends State<GameInputScreen> {
       deal: _deal,
       lead: _lead,
       play: _keptPlay,
+      note: _noteController.text.trim(),
+      discuss: _discuss,
     );
   }
 
@@ -1122,7 +1140,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
     ],
   ];
 
-  /// Незадължителното: анонси, атака и карти.
+  /// Незадължителното: анонси, атака, карти и бележка.
   List<Widget> _buildMore(ThemeData theme) {
     final entered = _entered;
     return [
@@ -1144,7 +1162,7 @@ class _GameInputScreenState extends State<GameInputScreen> {
                   Expanded(
                     child: Text(
                       entered.isEmpty
-                          ? 'анонси, атака, карти'
+                          ? 'анонси, атака, карти, бележка'
                           : 'въведени: ${entered.join(', ')}',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -1163,10 +1181,32 @@ class _GameInputScreenState extends State<GameInputScreen> {
         const SizedBox(height: 8),
         _buildCard(theme, [_buildLead(theme)]),
         const SizedBox(height: 8),
+        _buildCard(theme, _buildNote()),
+        const SizedBox(height: 8),
         _buildDealCard(),
       ],
     ];
   }
+
+  List<Widget> _buildNote() => [
+    TextField(
+      key: const ValueKey('note'),
+      controller: _noteController,
+      focusNode: _noteFocus,
+      minLines: 1,
+      maxLines: 5,
+      maxLength: 300,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: const InputDecoration(labelText: 'Бележка', isDense: true),
+      onChanged: (_) => setState(() {}),
+    ),
+    SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('За обсъждане'),
+      value: _discuss,
+      onChanged: (value) => setState(() => _discuss = value),
+    ),
+  ];
 
   Widget _buildLead(ThemeData theme) => Row(
     children: [

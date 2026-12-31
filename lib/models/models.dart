@@ -1,3 +1,4 @@
+export 'adjustments.dart';
 export 'enums.dart';
 export 'board.dart';
 export 'contract.dart';

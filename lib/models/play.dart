@@ -92,6 +92,12 @@ class Play {
     return !remaining.skip(suit * 13).take(13).contains(turn);
   }
 
+  /// Картите, които играчът на ход може да играе.
+  List<int> get legalCards => [
+    for (var card = 0; card < 52; card++)
+      if (isLegal(card)) card,
+  ];
+
   void _add(int card) {
     if (!isLegal(card)) {
       throw ArgumentError('${Deal.cardText(card)} не може да се играе.');

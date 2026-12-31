@@ -7,6 +7,9 @@ class ScoreRow {
   final int number;
   final int? imp; // null – бордът не е изигран на двете маси
 
+  /// Присъден резултат; отбелязва се със звездичка до IMP.
+  final bool awarded;
+
   /// По една клетка за всяка колона от [ScoreTable.columns].
   final List<Widget> cells;
 
@@ -16,6 +19,7 @@ class ScoreRow {
   const ScoreRow({
     required this.number,
     required this.imp,
+    this.awarded = false,
     required this.cells,
     required this.details,
   });
@@ -138,7 +142,10 @@ class _ScoreTableState extends State<ScoreTable>
         style: theme.textTheme.titleMedium?.copyWith(color: muted),
       ),
       imp: Text(
-        imp == null ? '--' : signedText(imp),
+        imp == null ? '--' : '${signedText(imp)}${row.awarded ? '*' : ''}',
+        semanticsLabel: imp != null && row.awarded
+            ? '${signedText(imp)}, служебен'
+            : null,
         style: TextStyle(
           fontSize: 17,
           fontWeight: FontWeight.bold,

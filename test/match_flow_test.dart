@@ -3,11 +3,13 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:score_sheet/app.dart';
 import 'package:score_sheet/models/models.dart';
 import 'package:score_sheet/screens/home_screen.dart';
 import 'package:score_sheet/screens/load_match_screen.dart';
 import 'package:score_sheet/screens/match_screen.dart';
 import 'package:score_sheet/scoring/scoring.dart';
+import 'package:score_sheet/services/qr_service.dart';
 import 'package:score_sheet/services/storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -424,6 +426,172 @@ void main() {
     expect(table1.games.map((g) => g.board.number), [5, 7]);
     expect(table1.dealFor(5), deal);
     expect(table1.dealFor(7), deal);
+  });
+
+  testWidgets('Служебни резултати: въвеждане, резултати и повторно отваряне', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await StorageService.saveMatch(
+      id: '1',
+      mode: MatchMode.teamMatch,
+      singleMatch: null,
+      table1: Match(initialGames: [game(1), game(2)]),
+      table2: Match(initialGames: [game(1)]),
+      name: 'Лига',
+    );
+    await tester.pumpWidget(const BridgeScoreApp());
+    await tester.pumpAndSettle();
+    Future<void> openSaved() async {
+      await tapText(tester, 'Запазени мачове');
+      await tapText(tester, 'Лига');
+    }
+
+    Future<void> openAdjustments() async {
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Служебни резултати');
+    }
+
+    Finder field(String key) => find.byKey(ValueKey(key));
+
+    await openSaved();
+    expect(find.text('Липсват на маса 2: 2'), findsOneWidget);
+    await openAdjustments();
+
+    // Празното и невъзможното не се приемат.
+    await tapText(tester, 'Присъди борд');
+    await tapText(tester, 'Присъди');
+    expect(find.text('0–24'), findsOneWidget);
+    await tester.enterText(field('award_Борд'), '2');
+    await tester.enterText(field('award_IMP'), '25');
+    await tapText(tester, 'Присъди');
+    expect(find.text('0–24'), findsOneWidget);
+    await tester.enterText(field('award_IMP'), '3');
+    await tapText(tester, 'За B');
+    await tapText(tester, 'Присъди');
+    expect(find.text('Отбор A -3, отбор B +3 IMP'), findsOneWidget);
+
+    // Един борд не може да се присъди два пъти.
+    await tapText(tester, 'Присъди борд');
+    await tester.enterText(field('award_Борд'), '2');
+    await tester.enterText(field('award_IMP'), '1');
+    await tapText(tester, 'Присъди');
+    expect(find.text('Вече е присъден'), findsOneWidget);
+    await tapText(tester, 'Отказ');
+
+    await tester.enterText(field('vp_Отбор A'), '21');
+    await tester.pump();
+    expect(find.text('От 0 до 20'), findsOneWidget);
+    await tapText(tester, 'ЗАПАЗИ');
+    expect(find.text('Корекция във VP'), findsOneWidget); // не се записва
+    await tester.enterText(field('vp_Отбор A'), '0,5');
+    await tapText(tester, 'ЗАПАЗИ');
+    expect(tester.takeException(), isNull);
+
+    expect(find.textContaining('Липсват'), findsNothing);
+    final points = victoryPoints(-3, 2);
+    expect(
+      find.textContaining((points - 0.5).toStringAsFixed(2)),
+      findsOneWidget,
+    );
+
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    await tapText(tester, 'РЕЗУЛТАТИ');
+    expect(find.text('-3*'), findsOneWidget);
+    expect(find.text('Корекция във VP: отбор A -0.50'), findsOneWidget);
+    await tester.tap(find.byTooltip('Копирай резултатите'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('| -3 | 3 (служебен)'));
+    expect(copied, contains('Корекция във VP: отбор A -0.50'));
+    expect(copied, contains('Общо IMP – Отбор A: -3'));
+
+    // След ново отваряне всичко е тук; изход без промени не пита.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('-3'), findsOneWidget); // списъкът със запазени
+    await tapText(tester, 'Лига');
+    await openAdjustments();
+    expect(find.text('Отбор A -3, отбор B +3 IMP'), findsOneWidget);
+    expect(find.text('0.5'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Незаписани промени'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('„За обсъждане“: филтър, а QR импортът пази бележките', (
+    tester,
+  ) async {
+    Game noted(int board, {bool discuss = false}) => Game(
+      board: Board.auto(board),
+      contract: Contract(level: 1, suit: Suit.spade),
+      declarer: Direction.north,
+      tricksWon: 7,
+      hcp: 20,
+      note: 'Бележка $board',
+      discuss: discuss,
+    );
+    final match = Match(
+      initialGames: [noted(1), noted(2, discuss: true), game(3)],
+    );
+    await openMatch(tester, match, const Size(360, 740));
+    await tester.pumpAndSettle();
+    Finder row(int board) => find.byKey(Key('game_$board'));
+    expect(find.byIcon(Icons.flag), findsOneWidget);
+    expect(find.byIcon(Icons.sticky_note_2_outlined), findsNWidgets(2));
+    for (var board = 1; board <= 3; board++) {
+      expect(tester.getSize(row(board)).height, lessThanOrEqualTo(56));
+    }
+
+    await tapText(tester, 'За обсъждане (1)');
+    expect(row(2), findsOneWidget);
+    expect(row(1), findsNothing);
+    expect(row(3), findsNothing);
+    await tapText(tester, 'За обсъждане (1)');
+    expect(row(1), findsOneWidget);
+
+    // Кодът носи нов резултат за борд 2; бележката му остава.
+    final code = QrPayload(
+      tableNumber: 0,
+      match: Match(initialGames: [game(2), game(4)]),
+    ).encode();
+    final state = tester.state(find.byType(MatchScreen)) as dynamic;
+    // ignore: avoid_dynamic_calls
+    final import = state.importQr(code) as Future<void>;
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Презапиши');
+    await import;
+    await tester.pumpAndSettle();
+    final data = await StorageService.loadMatchData('1');
+    final saved = Match.fromJson(data!['singleMatch'] as Map<String, dynamic>);
+    expect(
+      [for (final g in saved.games) (g.board.number, g.note, g.discuss)],
+      [(2, 'Бележка 2', true), (4, '', false)],
+    );
+
+    // Без отбелязани бордове филтърът го няма.
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    await tester.drag(row(2), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Изтрий');
+    expect(find.textContaining('За обсъждане'), findsNothing);
+    expect(row(4), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Повреден запис показва съобщение', (tester) async {
